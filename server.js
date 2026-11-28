@@ -1092,10 +1092,23 @@ function validateServerInput(body, { others, existing = null }) {
   };
 }
 
+// Discord-Kanal fuer den Chat eines Servers (optional): eine Kanal-ID, als Text
+const CHANNEL_ID_RE = /^\d{15,22}$/;
+function parseChannelId(v) {
+  if (v === undefined || v === null) return { value: null };
+  if (typeof v !== 'string') return { error: 'Kanal-ID bitte als Text (nur Ziffern)' };
+  const t = v.trim();
+  if (!t) return { value: null };
+  if (!CHANNEL_ID_RE.test(t)) return { error: 'Discord-Kanal-ID: nur Ziffern (15-22), z.B. 1528570358175764512 - in Discord: Rechtsklick auf den Kanal -> "Kanal-ID kopieren"' };
+  return { value: t };
+}
+
 // Name und Kuerzel des Standardservers aus servers.json (in der Verwaltung geaendert)
 function cleanDefaultServerFields(raw) {
-  const out = { name: null, tag: null };
+  const out = { name: null, tag: null, chatChannelId: null };
   if (!raw || typeof raw !== 'object') return out;
+  const ch = parseChannelId(raw.chatChannelId);
+  if (ch.value) out.chatChannelId = ch.value;
   const name = cleanText(raw.name);
   if (name && SERVER_NAME_RE.test(name)) out.name = name;
   else if (name) console.warn(`[Server] Name des Standardservers in servers.json ungültig, nehme den aus der .env: ${JSON.stringify(raw.name).slice(0, 60)}`);
@@ -1127,12 +1140,16 @@ function loadServerFile() {
           console.warn(`[Server] Eintrag ohne gültiges Kürzel übersprungen: ${JSON.stringify(entry).slice(0, 200)}`);
           continue;
         }
+        const ch = parseChannelId(entry.chatChannelId);
+        if (ch.error) console.warn(`[Server] Chat-Kanal von "${r.value.name}" ungültig, ignoriert: ${JSON.stringify(entry.chatChannelId).slice(0, 40)}`);
+        r.value.chatChannelId = ch.value || null;
         list.push(r.value);
       }
       return {
         defaultTemplate: cleanTemplate(raw.defaultServer && raw.defaultServer.autoChatTemplate),
         defaultName: def.name,
         defaultTag: def.tag,
+        defaultChatChannelId: def.chatChannelId,
         servers: list.slice(0, MAX_EXTRA_SERVERS),
       };
     } catch (e) {
@@ -1149,6 +1166,7 @@ function saveServers() {
       // Name/Kuerzel nur, wenn in der Verwaltung geaendert (sonst gilt die .env)
       ...(defaultServer.customName ? { name: defaultServer.customName } : {}),
       ...(defaultServer.tag ? { tag: defaultServer.tag } : {}),
+      ...(defaultServer.chatChannelId ? { chatChannelId: defaultServer.chatChannelId } : {}),
       autoChatTemplate: defaultServer.autoChatTemplate || [],
     },
     servers: servers.filter((sv) => !sv.isDefault).map((sv) => ({
@@ -1157,6 +1175,7 @@ function saveServers() {
       host: sv.host,
       javaPort: sv.javaPort,
       bedrockPort: sv.bedrockPort,
+      ...(sv.chatChannelId ? { chatChannelId: sv.chatChannelId } : {}),
       autoChatTemplate: sv.autoChatTemplate || [],
     })),
   }, null, 2);
@@ -1199,6 +1218,7 @@ const serverFile = loadServerFile();
 defaultServer.autoChatTemplate = serverFile.defaultTemplate;
 defaultServer.customName = serverFile.defaultName || null;
 defaultServer.tag = serverFile.defaultTag || null;
+defaultServer.chatChannelId = serverFile.defaultChatChannelId || null;
 if (defaultServer.customName) defaultServer.name = defaultServer.customName;
 let servers = [defaultServer, ...serverFile.servers];
 // Verbindungen zu weiteren Servern: [{ username, server, everJoined, autoChat, ... }]
@@ -2099,11 +2119,18 @@ function discordTemporaryError(e) {
 
 // Rueckgabe: gesendete Bot-Nachricht, undefined (Bot nicht nutzbar -> Webhook) oder DISCORD_TEMP
 // (gerade nicht erreichbar -> aufheben und spaeter nochmal)
+// kind: 'notify', 'chat' (Chat-Spiegel aus der .env) oder 'chat#<Kanal-ID>' (Chat-Kanal, der in
+// der Verwaltung bei einem Server eingetragen ist - dafuer gibt es keinen Webhook)
+const isChannelKind = (kind) => typeof kind === 'string' && kind.startsWith('chat#');
+function discordChannelOfKind(kind) {
+  return isChannelKind(kind) ? kind.slice(5) : discordTargets[kind];
+}
+
 async function sendViaBot(kind, payload) {
   if (!discordClient || !discordReady) return undefined;
-  const channelId = discordTargets[kind];
+  const channelId = discordChannelOfKind(kind);
   if (!channelId) return undefined;
-  if (Date.now() - discordBotBrokenSince[kind] < DISCORD_BOT_RETRY_MS) return undefined;
+  if (Date.now() - (discordBotBrokenSince[kind] || 0) < DISCORD_BOT_RETRY_MS) return undefined;
   try {
     const channel = await discordClient.channels.fetch(channelId);
     if (!channel || typeof channel.send !== 'function') throw new Error('Kanal nicht gefunden');
@@ -2117,7 +2144,11 @@ async function sendViaBot(kind, payload) {
       return DISCORD_TEMP;
     }
     discordBotBrokenSince[kind] = Date.now();
-    console.error(`Discord: Bot kann nicht in Kanal ${channelId} schreiben (${e.message}) - nutze 10 Minuten lang den Webhook. Hat der Bot dort die Rechte "Kanal ansehen", "Nachrichten senden" und "Links einbetten"?`);
+    if (isChannelKind(kind)) {
+      console.error(`Discord: Bot kann nicht in den Chat-Kanal ${channelId} schreiben (${e.message}) - der Chat dorthin pausiert 10 Minuten. Hat der Bot dort die Rechte "Kanal ansehen" und "Nachrichten senden"?`);
+    } else {
+      console.error(`Discord: Bot kann nicht in Kanal ${channelId} schreiben (${e.message}) - nutze 10 Minuten lang den Webhook. Hat der Bot dort die Rechte "Kanal ansehen", "Nachrichten senden" und "Links einbetten"?`);
+    }
     return undefined;
   }
 }
@@ -2136,7 +2167,7 @@ function queueDiscordOutbox(kind, payload, tries) {
     discordOutbox.push({ kind, payload, resolve, since: Date.now(), tries });
     while (discordOutbox.length > DISCORD_OUTBOX_MAX) {
       // zu viel aufgehoben: zuerst alte Chat-Zeilen weglassen, sonst die aelteste Meldung
-      let i = discordOutbox.findIndex((x) => x.kind === 'chat');
+      let i = discordOutbox.findIndex((x) => x.kind === 'chat' || isChannelKind(x.kind));
       if (i < 0) i = 0;
       const [weg] = discordOutbox.splice(i, 1);
       weg.resolve(null);
@@ -2200,6 +2231,7 @@ async function deliverDiscordNow(kind, payload) {
 }
 
 async function sendViaWebhook(kind, payload) {
+  if (isChannelKind(kind)) return; // eigener Chat-Kanal: nur ueber den Bot (sonst landete es im falschen Kanal)
   const url = kind === 'chat' ? DISCORD_CHAT_WEBHOOK_URL : DISCORD_WEBHOOK_URL;
   if (!url) return;
   const body = { allowed_mentions: { parse: [] } };
@@ -2216,7 +2248,7 @@ async function sendViaWebhook(kind, payload) {
   await postToDiscordWebhook(url, body);
 }
 
-// kind: 'notify' (Meldungen) oder 'chat' (Chat-Spiegel)
+// kind: 'notify' (Meldungen), 'chat' (Chat-Spiegel) oder 'chat#<Kanal-ID>' (Chat eines Servers)
 async function discordSend(kind, payload) {
   if (instanceIdle) return null; // doppelt gestartete Instanz: nichts nach Discord schicken
   if (discordClient && !discordReady && Date.now() - discordStartedAt < DISCORD_READY_WAIT_MS) {
@@ -2405,17 +2437,40 @@ function resolveElsewhereNotice(username) {
 }
 
 // ---------- Discord: Chat-Spiegel (Minecraft-Chat -> eigener Discord-Kanal) ----------
-let discordChatBuffer = [];
+// Jeder Server kann in der Verwaltung einen eigenen Discord-Kanal fuer seinen Chat bekommen
+// (sv.chatChannelId, nur ueber den Bot). Ohne Eintrag: Standardserver wie bisher in den Kanal
+// aus der .env (DISCORD_CHAT_CHANNEL_ID bzw. Chat-Webhook), weitere Server gar nicht.
+const discordChatBuffers = new Map(); // kind -> Zeilen
 
 function discordChatEnabled() {
   return !!(DISCORD_CHAT_WEBHOOK_URL || DISCORD_CHAT_CHANNEL_ID);
 }
 
-function queueDiscordChatLine(text, ts) {
-  if (!discordChatEnabled()) return;
+function chatKindOf(sv) {
+  if (!sv) return null;
+  if (sv.chatChannelId) return `chat#${sv.chatChannelId}`;
+  if (sv.isDefault && discordChatEnabled()) return 'chat';
+  return null;
+}
+
+// Kanal-ID, in die der Chat eines Servers gerade geht (zum Vergleich, ob sich Server einen teilen)
+function chatChannelOf(sv) {
+  const kind = chatKindOf(sv);
+  return kind ? (discordChannelOfKind(kind) || kind) : null;
+}
+
+function queueDiscordChatLine(text, ts, serverId = DEFAULT_SERVER_ID) {
+  const sv = getServer(serverId);
+  const kind = chatKindOf(sv);
+  if (!kind) return;
   const time = new Date(ts).toLocaleTimeString('de-DE');
   const safeText = text.replace(/`/g, "'");
-  discordChatBuffer.push(formatDiscordChatLine(safeText, time));
+  let line = formatDiscordChatLine(safeText, time);
+  // Teilen sich mehrere Server einen Kanal, steht der Server vorne dran
+  const channel = chatChannelOf(sv);
+  if (servers.some((o) => o !== sv && chatChannelOf(o) === channel)) line = `**${String(sv.name).replace(/[\\*_~`|>]/g, '\\$&')}** ${line}`;
+  if (!discordChatBuffers.has(kind)) discordChatBuffers.set(kind, []);
+  discordChatBuffers.get(kind).push(line);
 }
 
 // Packt nur Uhrzeit + Spielername in einen Code-Kasten (schuetzt vor Markdown-Verzerrung
@@ -2502,10 +2557,13 @@ function formatDiscordChatLine(text, time) {
 
 let discordChatChain = Promise.resolve(); // haelt die Reihenfolge der Chat-Bloecke ein
 setInterval(() => {
-  if (discordChatBuffer.length === 0 || !discordChatEnabled()) return;
-  const lines = discordChatBuffer;
-  discordChatBuffer = [];
+  for (const [kind, lines] of [...discordChatBuffers]) {
+    discordChatBuffers.delete(kind);
+    if (lines.length) sendDiscordChatLines(kind, lines);
+  }
+}, 2000);
 
+function sendDiscordChatLines(kind, lines) {
   // In Bloecke unter 1900 Zeichen aufteilen (Discord-Limit pro Nachricht ist 2000)
   const chunks = [];
   let chunk = '';
@@ -2521,9 +2579,9 @@ setInterval(() => {
   if (chunk) chunks.push(chunk);
 
   chunks.forEach((c) => {
-    discordChatChain = discordChatChain.then(() => discordSend('chat', { content: c })).catch(() => {});
+    discordChatChain = discordChatChain.then(() => discordSend(kind, { content: c })).catch(() => {});
   });
-}, 2000);
+}
 
 // ---------- Primaerer Account (dessen Chat angezeigt wird) ----------
 // Die Chat-Quelle wird ueber eine EIGENE Variable verfolgt, NICHT ueber die Position in der
@@ -3014,14 +3072,15 @@ function logChat(username, text, segs) {
   console.log(`[${username}] ${text}`);
   const serverId = connServerId(username);
   if (serverId !== DEFAULT_SERVER_ID) {
-    // Weiterer Server: nur ins Dashboard (Discord-Chat-Spiegel und Erweiterungen bekommen
-    // weiterhin nur den Chat vom Standardserver)
+    // Weiterer Server: ins Dashboard und - falls in der Verwaltung ein Kanal eingetragen ist -
+    // nach Discord (Erweiterungen bekommen weiterhin nur den Chat vom Standardserver)
     if (username === chatSourceOf(serverId)) {
       const entry = { username, text, ts: Date.now(), server: serverId };
       if (segs) entry.segs = segs;
       chatHistory.push(entry);
       pruneChatHistory();
       io.emit('chat', entry);
+      queueDiscordChatLine(text, entry.ts, serverId);
     }
     return;
   }
@@ -3032,7 +3091,7 @@ function logChat(username, text, segs) {
     chatHistory.push(entry);
     pruneChatHistory();
     io.emit('chat', entry);
-    queueDiscordChatLine(text, entry.ts);
+    queueDiscordChatLine(text, entry.ts, DEFAULT_SERVER_ID);
     for (const fn of chatListeners) {
       try {
         fn({ account: username, text, ts: entry.ts, server: DEFAULT_SERVER_ID });
@@ -4179,6 +4238,8 @@ function serverForClient(sv, viewer) {
     tag: sv.tag || sv.id, // Kuerzel fuer Discord ("Name@tag")
   };
   if (viewer && viewer.role !== 'user') {
+    out.chatChannelId = sv.chatChannelId || '';
+    if (sv.isDefault) out.envChatChannel = discordTargets.chat || DISCORD_CHAT_CHANNEL_ID || (DISCORD_CHAT_WEBHOOK_URL ? 'webhook' : '');
     out.autoChatTemplate = sv.autoChatTemplate || [];
     out.connections = sv.isDefault ? accounts.length : extraConnections.filter((c) => c.server === sv.id).length;
   }
@@ -4186,6 +4247,28 @@ function serverForClient(sv, viewer) {
 }
 function auditServer(req, action, sv, detail) {
   auditWeb(req, action, `${sv.name} (${sv.id})`, detail);
+}
+
+// Kann der Bot in den eingetragenen Chat-Kanal schreiben? -> Hinweistext oder null
+async function chatChannelWarning(channelId) {
+  if (!channelId) return null;
+  if (!discordClient) return 'Für den Chat-Kanal braucht es den Discord-Bot (DISCORD_BOT_TOKEN in der .env) - ohne Bot kommt dort nichts an.';
+  if (!discordReady) return null; // Bot verbindet sich noch - nicht pruefbar
+  try {
+    const channel = await Promise.race([
+      discordClient.channels.fetch(channelId),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('Zeitüberschreitung')), 8000)),
+    ]);
+    if (!channel || typeof channel.send !== 'function') return 'Das ist kein Text-Kanal - dort kann der Bot nichts schreiben.';
+    if (typeof channel.permissionsFor === 'function' && discordClient.user) {
+      const perms = channel.permissionsFor(discordClient.user);
+      if (perms && !perms.has(['ViewChannel', 'SendMessages'])) return 'Dem Bot fehlen in diesem Kanal Rechte ("Kanal ansehen" und "Nachrichten senden").';
+    }
+    return null;
+  } catch (e) {
+    if (discordTemporaryError(e)) return null;
+    return `Der Bot findet diesen Kanal nicht (${String(e.message).slice(0, 80)}). Stimmt die ID, und ist der Bot auf diesem Discord-Server und darf den Kanal sehen?`;
+  }
 }
 
 app.get('/api/servers', (req, res) => {
@@ -4266,7 +4349,7 @@ function renameServerId(sv, newId) {
 // Standardserver: Name und Kuerzel aenderbar. Intern bleibt er "standard" - die Verbindungen
 // heissen weiter nur "Name", deshalb muss (anders als bei weiteren Servern) nichts neu starten.
 // Adresse und Ports kommen aus der .env.
-function updateDefaultServer(req, res, sv) {
+function updateDefaultServer(req, res, sv, newChannel, warning) {
   const b = req.body || {};
   for (const [field, current] of [['host', sv.host], ['javaPort', sv.javaPort], ['bedrockPort', sv.bedrockPort]]) {
     if (b[field] === undefined || b[field] === null || b[field] === '') continue;
@@ -4287,27 +4370,33 @@ function updateDefaultServer(req, res, sv) {
     if (RESERVED_SERVER_IDS.has(tag)) return res.status(400).json({ error: `Das Kürzel "${tag}" ist reserviert` });
     if (servers.some((o) => o !== sv && o.id === tag)) return res.status(400).json({ error: 'Dieses Kürzel ist schon vergeben' });
   }
-  const before = { name: sv.name, tag: sv.tag || DEFAULT_SERVER_ID };
+  const before = { name: sv.name, tag: sv.tag || DEFAULT_SERVER_ID, channel: sv.chatChannelId || null };
   // Name wie in der .env -> nichts Eigenes speichern (dann gilt wieder die .env)
   sv.customName = name === DASHBOARD_TITLE ? null : name;
   sv.name = name;
   sv.tag = tag;
-  const after = { name: sv.name, tag: sv.tag || DEFAULT_SERVER_ID };
-  if (before.name === after.name && before.tag === after.tag) return res.json({ ok: true, server: serverForClient(sv, req.user) });
+  sv.chatChannelId = newChannel || null;
+  const after = { name: sv.name, tag: sv.tag || DEFAULT_SERVER_ID, channel: sv.chatChannelId };
+  if (before.name === after.name && before.tag === after.tag && before.channel === after.channel) return res.json({ ok: true, server: serverForClient(sv, req.user) });
   saveServers();
   broadcastAccountList();
   io.emit('servers-changed');
   const parts = [];
   if (before.tag !== after.tag) parts.push(`Kürzel @${before.tag} → @${after.tag}`);
   if (before.name !== after.name) parts.push(`Name "${before.name}" → "${after.name}"`);
+  if (before.channel !== after.channel) parts.push(`Chat-Kanal ${before.channel || '–'} → ${after.channel || '–'}`);
   auditServer(req, 'Server geändert', sv, parts.join('; '));
-  res.json({ ok: true, server: serverForClient(sv, req.user) });
+  res.json({ ok: true, server: serverForClient(sv, req.user), ...(warning ? { warning } : {}) });
 }
 
-app.put('/api/servers/:id', requireManageRights, (req, res) => {
+app.put('/api/servers/:id', requireManageRights, async (req, res) => {
   const sv = getServer(String(req.params.id));
   if (!sv) return res.status(404).json({ error: 'Server nicht gefunden' });
-  if (sv.isDefault) return updateDefaultServer(req, res, sv);
+  const ch = parseChannelId(req.body ? req.body.chatChannelId : undefined);
+  if (ch.error) return res.status(400).json({ error: ch.error });
+  const newChannel = req.body && req.body.chatChannelId !== undefined ? ch.value : (sv.chatChannelId || null);
+  const warning = newChannel && newChannel !== sv.chatChannelId ? await chatChannelWarning(newChannel) : null;
+  if (sv.isDefault) return updateDefaultServer(req, res, sv, newChannel, warning);
   const r = validateServerInput(req.body, { others: servers.filter((o) => o !== sv), existing: sv });
   if (r.error) return res.status(400).json({ error: r.error });
   // Neues Kuerzel (optional)
@@ -4327,15 +4416,17 @@ app.put('/api/servers/:id', requireManageRights, (req, res) => {
   if (!r.value.bedrockPort && here.some((c) => isBedrockAccount(c.username))) {
     return res.status(400).json({ error: 'Auf diesem Server gibt es Bedrock-Verbindungen - der Bedrock-Port wird gebraucht' });
   }
-  const before = { name: sv.name, detail: serverDetail(sv) };
+  const before = { name: sv.name, detail: serverDetail(sv), channel: sv.chatChannelId || null };
   sv.name = r.value.name;
   sv.host = r.value.host;
   sv.javaPort = r.value.javaPort;
   sv.bedrockPort = r.value.bedrockPort;
+  sv.chatChannelId = newChannel;
   const after = serverDetail(sv);
   const oldId = sv.id;
   const idChanged = wantId !== oldId;
-  if (before.name === sv.name && before.detail === after && !idChanged) return res.json({ ok: true, server: serverForClient(sv, req.user) });
+  const channelChanged = before.channel !== sv.chatChannelId;
+  if (before.name === sv.name && before.detail === after && !idChanged && !channelChanged) return res.json({ ok: true, server: serverForClient(sv, req.user) });
   let moved = null;
   if (idChanged) moved = renameServerId(sv, wantId);
   else saveServers();
@@ -4345,8 +4436,9 @@ app.put('/api/servers/:id', requireManageRights, (req, res) => {
   if (idChanged) parts.push(`Kürzel @${oldId} → @${wantId}${moved.connections ? ` (${moved.connections} Verbindung(en), ${moved.restarted} neu gestartet)` : ''}`);
   if (before.name !== sv.name) parts.push(`Name "${before.name}" → "${sv.name}"`);
   if (before.detail !== after) parts.push(`${before.detail} → ${after}`);
+  if (channelChanged) parts.push(`Chat-Kanal ${before.channel || '–'} → ${sv.chatChannelId || '–'}`);
   auditServer(req, 'Server geändert', sv, parts.join('; '));
-  res.json({ ok: true, server: serverForClient(sv, req.user), ...(moved ? { moved } : {}) });
+  res.json({ ok: true, server: serverForClient(sv, req.user), ...(moved ? { moved } : {}), ...(warning ? { warning } : {}) });
 });
 
 app.delete('/api/servers/:id', requireManageRights, (req, res) => {

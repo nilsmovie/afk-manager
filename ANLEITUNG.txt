@@ -285,8 +285,18 @@ Was wo gilt:
 
 Chat: Oben im Chat-Fenster wählst du, von welchem Server du den Chat siehst
 (die Auswahl erscheint erst, wenn es weitere Server mit Java-Accounts gibt).
-Gesendet wird über einen Account auf diesem Server. Der Discord-Chat-Kanal
-und Erweiterungen bekommen weiterhin nur den Chat vom Standardserver.
+Gesendet wird über einen Account auf diesem Server. Erweiterungen bekommen
+weiterhin nur den Chat vom Standardserver.
+
+Chat eines Servers nach Discord: Verwaltung -> Server -> "Bearbeiten" ->
+"Discord-Kanal für den Chat" - dort die Kanal-ID eintragen (in Discord:
+Einstellungen -> Erweitert -> Entwicklermodus an, dann Rechtsklick auf den
+Kanal -> "Kanal-ID kopieren"). Der Chat dieses Servers kommt dann vom Bot in
+diesen Kanal. Leer = weitere Server nur im Dashboard, der Standardserver wie
+bisher in den Kanal aus der .env (DISCORD_CHAT_CHANNEL_ID / Chat-Webhook).
+Das geht nur mit dem Discord-Bot; er braucht im Kanal "Kanal ansehen" und
+"Nachrichten senden". Stimmt etwas nicht, steht beim Speichern ein Hinweis.
+Teilen sich mehrere Server einen Kanal, steht vor jeder Zeile der Server.
 
 Discord: An den Accountnamen "@kürzel" hängen (oder den Servernamen):
    !start NilsMovie@lobby      !stop NilsMovie@alle (auf allen Servern)
@@ -383,7 +393,8 @@ b) Bot (für Befehle und Buttons):
    Der Bot braucht dafür in diesen Kanälen ebenfalls die Rechte aus Punkt 4.
    Wer die Kanäle fest vorgeben will (optional):
       DISCORD_NOTIFY_CHANNEL_ID   Kanal für alle Meldungen
-      DISCORD_CHAT_CHANNEL_ID     Kanal für den Chat-Spiegel
+      DISCORD_CHAT_CHANNEL_ID     Kanal für den Chat-Spiegel (Standardserver;
+                                  pro Server geht's in der Verwaltung)
 
    DISCORD_ALLOWED_ROLE_IDS: Rollen-IDs mit Komma getrennt, die Befehle nutzen
    dürfen. Bleibt das leer, darf JEDER mit Zugriff auf den Kanal die Befehle
