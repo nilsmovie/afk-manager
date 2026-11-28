@@ -182,6 +182,8 @@
   .edit-panel.open { display: block; }
   .error-msg { color: var(--danger); font-size: 13px; margin-bottom: 8px; min-height: 16px; }
   .success-msg { color: #52e08a; font-size: 13px; margin-bottom: 8px; min-height: 16px; }
+  .warn-msg { color: #f0b429; font-size: 13px; margin-bottom: 8px; }
+  .warn-msg:empty { display: none; }
   .error-msg:empty, .success-msg:empty { min-height: 0; margin: 0; }
 
   /* ---------- Eigenes Meldungs-Popup (ersetzt alert()) ---------- */
@@ -739,7 +741,7 @@ function renderServers() {
         <span class="user-name">${escapeHtml(sv.name)} <span class="srv-id">@${escapeHtml(sv.tag || sv.id)}</span></span>
         ${sv.isDefault ? '<span class="srv-badge">Standardserver</span>' : ''}
         <span class="allowed-list">${escapeHtml(sv.host || '(keine Adresse – MC_SERVER_HOST in der .env fehlt)')} · Java ${escapeHtml(portText(sv.javaPort))} · Bedrock ${escapeHtml(portText(sv.bedrockPort))}</span>
-        <span class="allowed-list">${escapeHtml(count)}${tpl.length ? ` · Auto-Chat-Vorlage: ${tpl.length} ${tpl.length === 1 ? 'Eintrag' : 'Einträge'}` : ''}</span>
+        <span class="allowed-list">${escapeHtml(count)}${tpl.length ? ` · Auto-Chat-Vorlage: ${tpl.length} ${tpl.length === 1 ? 'Eintrag' : 'Einträge'}` : ''}${sv.chatChannelId ? ` · Chat in Discord-Kanal ${escapeHtml(sv.chatChannelId)}` : ''}</span>
       </div>
       <div class="user-actions">
         <button class="small ghost" onclick="toggleServerEdit(${jsArg(sv.id)})">Bearbeiten</button>
@@ -748,12 +750,14 @@ function renderServers() {
       <div class="edit-panel${openServerPanels.has(sv.id) ? ' open' : ''}" id="srvEdit-${i}">
         <div class="error-msg" id="srvError-${i}"></div>
         <div class="success-msg" id="srvSuccess-${i}"></div>
+        <div class="warn-msg" id="srvWarn-${i}"></div>
         ${sv.isDefault ? `
           <div class="panel-title">Server</div>
           <label class="field-label">Name</label>
           <input id="srvEditName-${i}" maxlength="32" value="${escapeHtml(sv.name)}" autocomplete="off" />
           <label class="field-label">Kürzel für Discord – z.B. <code>!start Name@${escapeHtml(sv.tag || sv.id)}</code> (ohne @ ist immer dieser Server gemeint)</label>
           <input id="srvEditId-${i}" maxlength="24" value="${escapeHtml(sv.tag || sv.id)}" autocomplete="off" spellcheck="false" />
+          ${chatChannelField(sv, i)}
           <span class="sub">Name und Kürzel gelten sofort, die Accounts laufen einfach weiter.
             Adresse und Ports kommen aus der .env (MC_SERVER_HOST, MC_SERVER_PORT, MC_BEDROCK_PORT).</span><br />
           <button class="small" style="margin-top:8px" onclick="saveServer(${jsArg(sv.id)}, ${i})">Speichern</button>
@@ -775,6 +779,7 @@ function renderServers() {
           </div>
           <label class="field-label">Kürzel für Discord – z.B. <code>!start Name@${escapeHtml(sv.id)}</code></label>
           <input id="srvEditId-${i}" maxlength="24" value="${escapeHtml(sv.id)}" autocomplete="off" spellcheck="false" />
+          ${chatChannelField(sv, i)}
           <span class="sub">Neue Adresse/Ports gelten ab der nächsten Verbindung. Ein neues Kürzel gilt sofort; laufende Verbindungen auf diesem Server werden dafür kurz neu gestartet.</span><br />
           <button class="small" style="margin-top:8px" onclick="saveServer(${jsArg(sv.id)}, ${i})">Speichern</button>
         `}
@@ -797,6 +802,24 @@ function renderServers() {
     `;
     wrap.appendChild(row);
   });
+}
+
+// Optionaler Discord-Kanal für den Chat dieses Servers
+function chatChannelField(sv, i) {
+  let hint;
+  if (sv.isDefault) {
+    hint = sv.envChatChannel === 'webhook' ? 'leer = wie bisher über den Chat-Webhook aus der .env'
+      : sv.envChatChannel ? `leer = Kanal aus der .env (${sv.envChatChannel})` : 'leer = kein Chat in Discord';
+  } else {
+    hint = 'leer = Chat nur im Dashboard';
+  }
+  return `
+    <label class="field-label">Discord-Kanal für den Chat (optional) – Kanal-ID, ${escapeHtml(hint)}</label>
+    <input id="srvEditChat-${i}" maxlength="22" inputmode="numeric" value="${escapeHtml(sv.chatChannelId || '')}"
+           placeholder="${escapeHtml(sv.isDefault && sv.envChatChannel && sv.envChatChannel !== 'webhook' ? sv.envChatChannel : 'z.B. 1528570358175764512')}"
+           autocomplete="off" spellcheck="false" />
+    <span class="sub">In Discord: Rechtsklick auf den Kanal → „Kanal-ID kopieren“ (dafür in den Discord-Einstellungen
+      unter „Erweitert“ den Entwicklermodus einschalten). Der Bot braucht dort „Kanal ansehen“ und „Nachrichten senden“.</span><br />`;
 }
 
 function toggleServerEdit(id) {
@@ -842,11 +865,15 @@ async function saveServer(id, i) {
     const r = await sendJson('PUT', `/api/servers/${encodeURIComponent(id)}`, {
       name: document.getElementById(`srvEditName-${i}`).value,
       id: newId,
+      chatChannelId: document.getElementById(`srvEditChat-${i}`).value.trim(),
     });
     if (!r.ok) { err.textContent = r.data.error || 'Fehler beim Speichern'; return; }
     await loadServers();
-    const ok = document.getElementById(`srvSuccess-${allServers.findIndex((x) => x.id === id)}`);
+    const idx = allServers.findIndex((x) => x.id === id);
+    const ok = document.getElementById(`srvSuccess-${idx}`);
     if (ok) ok.textContent = 'Gespeichert.';
+    const warn = document.getElementById(`srvWarn-${idx}`);
+    if (warn && r.data.warning) warn.textContent = `⚠️ ${r.data.warning}`;
     return;
   }
   if (newId && newId !== id && sv && sv.connections > 0) {
@@ -862,6 +889,7 @@ async function saveServer(id, i) {
     javaPort: document.getElementById(`srvEditJava-${i}`).value,
     bedrockPort: document.getElementById(`srvEditBedrock-${i}`).value,
     id: newId,
+    chatChannelId: document.getElementById(`srvEditChat-${i}`).value.trim(),
   });
   if (!r.ok) { err.textContent = r.data.error || 'Fehler beim Speichern'; return; }
   const savedId = r.data.server && r.data.server.id ? r.data.server.id : id;
@@ -870,6 +898,8 @@ async function saveServer(id, i) {
   const idx = allServers.findIndex((x) => x.id === savedId);
   const ok = document.getElementById(`srvSuccess-${idx >= 0 ? idx : i}`);
   if (ok) ok.textContent = r.data.moved && r.data.moved.restarted ? `Gespeichert. ${r.data.moved.restarted} Verbindung(en) werden neu gestartet.` : 'Gespeichert.';
+  const warn = document.getElementById(`srvWarn-${idx >= 0 ? idx : i}`);
+  if (warn && r.data.warning) warn.textContent = `⚠️ ${r.data.warning}`;
 }
 
 async function deleteServer(id) {

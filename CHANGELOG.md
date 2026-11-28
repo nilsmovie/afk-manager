@@ -1,5 +1,17 @@
 # Änderungen
 
+## Discord-Chat-Kanal pro Server (November 2026)
+
+- In der Verwaltung lässt sich bei jedem Server unter „Bearbeiten“ optional eine Discord-Kanal-ID
+  für den Chat eintragen. Der Chat dieses Servers (von seiner Chat-Quelle) kommt dann vom Bot in
+  diesen Kanal – auch für weitere Server, deren Chat es bisher nur im Dashboard gab.
+- Beim Standardserver ersetzt der Eintrag den Kanal aus der .env; leer = wie bisher
+  (DISCORD_CHAT_CHANNEL_ID bzw. Chat-Webhook).
+- Nur über den Bot: Darf er im Kanal nicht schreiben, landet der Chat nirgends sonst (nicht bei den
+  Meldungen), im Log steht ein Hinweis. Schon beim Speichern prüft die Verwaltung, ob der Bot den
+  Kanal sieht und dort schreiben darf, und zeigt sonst einen Hinweis.
+- Teilen sich mehrere Server einen Kanal, steht vor jeder Zeile der Servername.
+
 ## Standardserver: Name und Kürzel änderbar (November 2026)
 
 - In der Verwaltung hat der Standardserver jetzt auch „Bearbeiten“: Name (z.B. „ClashSMP“ statt
