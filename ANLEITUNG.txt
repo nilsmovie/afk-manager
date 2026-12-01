@@ -410,12 +410,16 @@ b) Bot (für Befehle und Buttons):
       !add Name                 Account hinzufügen
    Weitere Server: Account@kürzel bzw. Account@alle (siehe Abschnitt 5b).
 
-   "Alle Accounts wieder online (Server)" kommt nur nach einem echten Ausfall:
-   nach "Alle offline", nach einem Server-Neustart (Massen-Kick) oder wenn ein
-   Account länger als 10 Minuten weg war. Fliegt nur ein Account kurz raus und
-   ist gleich wieder da, kommt keine Meldung. Selbst gestoppte Accounts zählen
-   nicht mit. "Anderswo eingeloggt" zählt dagegen als Ausfall: Startest du den
-   Account danach wieder und alle sind da, kommt "Alle Accounts wieder online". Einstellbar: DISCORD_ALL_ONLINE_AFTER_MIN=10 in der .env.
+   "Alle Accounts wieder online (Server)" kommt, sobald wieder alle da sind:
+   - nach "Alle offline" und nach einem Server-Neustart (Massen-Kick),
+   - wenn du einen gestoppten Account wieder startest (auch nach "anderswo
+     eingeloggt") - immer, egal wie lange er aus war,
+   - wenn ein Account länger als 10 Minuten weg war (einstellbar:
+     DISCORD_ALL_ONLINE_AFTER_MIN=10 in der .env).
+   Fliegt nur ein Account kurz raus und ist gleich wieder da, kommt keine
+   Meldung. Solange ein Account gestoppt ist, zählt er nicht mit (dahinter
+   steht dann z.B. "(1 gestoppt)"). "Anderswo eingeloggt" zählt als fehlend,
+   bis er wieder da ist.
    In Klammern steht immer der Server - auch beim Standardserver (dessen Namen
    stellst du in der Verwaltung ein; sonst DASHBOARD_TITLE bzw. die Adresse).
 

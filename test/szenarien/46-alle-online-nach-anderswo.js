@@ -1,7 +1,8 @@
-// "Anderswo eingeloggt" ist ein Ausfall, kein absichtliches Stoppen: Wird der Account danach wieder
-// gestartet und sind alle da, kommt "Alle Accounts wieder online" (vorher fehlte die Meldung, weil
-// er als "gestoppt" galt). Mit dem Stop-Knopf gestoppt zählt weiterhin nicht. Bleibt über einen
-// Neustart erhalten (Start-Meldung nennt ihn "anderswo eingeloggt").
+// "Alle Accounts wieder online" nach Stoppen/"anderswo eingeloggt": Wird ein gestoppter Account
+// wieder gestartet und sind alle da, kommt die Meldung - immer, egal wie lange er aus war (nur nach
+// einem Neustart des Managers fasst das die Start-Meldung zusammen). Solange er gestoppt ist, zählt
+// er nicht mit (ein Sammel-Kick bekommt trotzdem sein "Alle wieder online"). "Anderswo eingeloggt"
+// bleibt über einen Neustart erhalten (Start-Meldung nennt ihn so).
 module.exports = {
   name: 'Alle wieder online nach "anderswo eingeloggt"',
   phasen: 2,
@@ -64,29 +65,42 @@ module.exports = {
     await einloggen('alpha')
     t.chk('Kurz anderswo (mit Meldung): danach "Alle wieder online"', await t.warteBis(() => wiederOnline(v), 10000), neu(v))
 
-    // 3) Ohne Glocke (keine Meldung): kurz -> ruhig, lang -> "Alle wieder online"
+    // 3) Ohne Glocke (keine "anderswo"-Meldung), nur 3 Minuten: wieder gestartet -> Meldung
     v = meldungen().length
     anderswo('bravo')
     await t.warte(3 * 60 * 1000)
+    t.chk('Ohne Glocke: keine "anderswo"-Meldung', !neu(v).some((m) => /bravo\*\* ist anderswo/.test(m)), neu(v))
     await t.api('POST', '/api/start/bravo')
     await einloggen('bravo')
-    await t.warte(5000)
-    t.chk('Ohne Glocke, nur 3 Minuten: keine Meldung', !neu(v).some((m) => /Alle Accounts wieder online/.test(m)), neu(v))
-    v = meldungen().length
-    anderswo('bravo')
-    await t.warte(12 * 60 * 1000)
-    await t.api('POST', '/api/start/bravo')
-    await einloggen('bravo')
-    t.chk('Ohne Glocke, 12 Minuten: "Alle wieder online"', await t.warteBis(() => wiederOnline(v), 10000), neu(v))
+    t.chk('Ohne Glocke, 3 Minuten, wieder gestartet: "Alle wieder online"', await t.warteBis(() => wiederOnline(v), 10000), neu(v))
 
-    // 4) Mit dem Stop-Knopf gestoppt zählt weiterhin nicht als Ausfall
+    // 4) Mit dem Stop-Knopf gestoppt: beim Stoppen keine Meldung, beim Wiederstarten "Alle wieder online"
+    v = meldungen().length
+    await t.api('POST', '/api/stop/charlie')
+    await t.warte(30 * 1000)
+    t.chk('Stoppen eines Accounts: keine Meldung', neu(v).length === 0, neu(v))
+    await t.api('POST', '/api/start/charlie')
+    await einloggen('charlie')
+    t.chk('Selbst gestoppt, nach 30 Sekunden wieder gestartet: "Alle wieder online"', await t.warteBis(() => wiederOnline(v), 10000), neu(v))
+    t.chk('...genau einmal', neu(v).filter((m) => /Alle Accounts wieder online/.test(m)).length === 1, neu(v))
     v = meldungen().length
     await t.api('POST', '/api/stop/charlie')
     await t.warte(12 * 60 * 1000)
     await t.api('POST', '/api/start/charlie')
     await einloggen('charlie')
+    t.chk('Selbst gestoppt, nach 12 Minuten wieder gestartet: "Alle wieder online"', await t.warteBis(() => wiederOnline(v), 10000), neu(v))
+
+    // Gestoppte zählen nicht mit, solange sie gestoppt sind: Sammel-Kick -> trotzdem "Alle wieder online"
+    v = meldungen().length
+    await t.api('POST', '/api/stop/charlie')
     await t.warte(5000)
-    t.chk('Selbst gestoppt und wieder gestartet: keine Meldung', !neu(v).some((m) => /Alle Accounts wieder online/.test(m)), neu(v))
+    for (const n of ['alpha', 'bravo']) t.java(n).kick(JSON.stringify({ text: 'Server startet neu' }))
+    for (const n of ['alpha', 'bravo']) await einloggen(n)
+    t.chk('Sammel-Kick mit gestopptem Account: "Alle wieder online (1 gestoppt)"', await t.warteBis(() => neu(v).some((m) => /🟢 Alle Accounts wieder online \(mc\.test\) 2\/2 Accounts sind verbunden\. \(1 gestoppt\)/.test(m)), 30000), neu(v))
+    v = meldungen().length
+    await t.api('POST', '/api/start/charlie')
+    await einloggen('charlie')
+    t.chk('...und nach dem Starten nochmal mit 3/3', await t.warteBis(() => wiederOnline(v), 10000), neu(v))
 
     // 5) Anderswo, dann mit dem Stop-Knopf aus: nichts mehr offen, kein spätes "Alle wieder online"
     v = meldungen().length
