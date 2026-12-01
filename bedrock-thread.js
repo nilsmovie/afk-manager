@@ -95,6 +95,30 @@ class BedrockThreadClient extends EventEmitter {
     this.worker.postMessage(msg)
   }
 
+  // Wie ausgelastet dieser Thread ist (0..1) - fuer die Diagnose-Zeilen im Log. Ist er dauerhaft
+  // nahe 1, kommt er mit den Nachrichten nicht mehr hinterher (dann bricht der Server ab).
+  // threadLoad(): seit dem letzten Aufruf, threadLoadTotal(): seit dem Start dieser Verbindung.
+  // null, wenn nicht messbar (Thread schon beendet).
+  threadLoad () {
+    const now = this._elu()
+    if (!now) return null
+    const d = this._lastElu ? this.worker.performance.eventLoopUtilization(now, this._lastElu) : now
+    this._lastElu = now
+    return d.utilization
+  }
+
+  threadLoadTotal () {
+    const now = this._elu()
+    return now ? now.utilization : null
+  }
+
+  _elu () {
+    try {
+      const u = this.worker.performance.eventLoopUtilization()
+      return u && (u.active > 0 || u.idle > 0) ? u : null
+    } catch (_) { return null }
+  }
+
   queue (name, params) { this._send({ type: 'queue', name, params }) }
   write (name, params) { this._send({ type: 'write', name, params }) }
   disconnect (reason) { if (!this._closed) this.worker.postMessage({ type: 'disconnect', reason }) }

@@ -21,4 +21,7 @@ Szenarien 01–12 prüfen das Verhalten mit nur einem Server, 13–21 die Mehrse
 Browser, Discord mit `Name@server`). Der Browser-Teil von Szenario 19 braucht Playwright mit
 Chromium; fehlt das, wird nur dieser Teil übersprungen.
 
+Szenario 47 (Diagnose) blockiert den Prozess absichtlich ein paar Mal für 1,5 Sekunden, um die
+Hänger-Erkennung und das CPU-Profil des Haupt-Threads zu prüfen.
+
 Ohne `npm` im Pfad geht dasselbe mit `node test/run.js` (bzw. `node test/run.js bedrock`).
