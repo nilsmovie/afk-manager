@@ -1368,8 +1368,9 @@ function connKeysOfAccount(username) {
 // "Vom Benutzer gestoppt" merken bzw. vergessen. Gestoppte Verbindungen bleiben auch nach einem
 // Neustart des Managers aus, bis jemand auf Start drueckt (Dashboard, Discord, Knopf).
 // how.elsewhere: nicht vom Benutzer gestoppt, sondern weil der Account anderswo eingeloggt wurde
-// (kein Auto-Reconnect). Das zaehlt bei "Alle Accounts wieder online" als Ausfall - ein mit dem
-// Stop-Knopf gestoppter Account dagegen zaehlt gar nicht mit.
+// (kein Auto-Reconnect). Das zaehlt bei "Alle Accounts wieder online" als fehlend - ein mit dem
+// Stop-Knopf gestoppter Account zaehlt dagegen nicht mit, solange er gestoppt ist. Wird ein
+// gestoppter Account wieder gestartet, kommt die Meldung, sobald alle da sind.
 function setUserStopped(key, stopped, how = {}) {
   const cs = connectionExists(key) ? connSettings(key) : null;
   if (!cs) return;
@@ -1382,6 +1383,9 @@ function setUserStopped(key, stopped, how = {}) {
   } else {
     delete cs.stopped;
     delete cs.stoppedElsewhere;
+    // Wieder gestartet: sobald alle da sind, kommt "Alle Accounts wieder online" (immer - nach
+    // einem Neustart des Managers fasst das stattdessen die Start-Meldung zusammen)
+    markNotableOutage(connServerId(key));
   }
   saveConnSettings(key);
   scheduleAllOnlineCheck(); // zaehlt jetzt anders bei "Alle Accounts online" -> gleich neu bewerten

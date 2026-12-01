@@ -1,5 +1,15 @@
 # Änderungen
 
+## „Alle Accounts wieder online“ auch nach Stoppen und Starten (Dezember 2026)
+
+- Seit der Start-Meldung kam nach Stoppen und Wiederstarten eines Accounts kein „Alle Accounts
+  wieder online“ mehr. Jetzt wieder: Wird ein gestoppter Account gestartet (Dashboard, Discord,
+  Start-Knopf – auch nach „anderswo eingeloggt“), kommt die Meldung, sobald alle da sind. Immer,
+  egal wie lange er aus war.
+- Ausnahme: Nach einem Neustart des Managers fasst das wie gehabt die Start-Meldung zusammen.
+- Solange ein Account gestoppt ist, zählt er nicht mit – ein Sammel-Kick bekommt also trotzdem
+  sein „Alle wieder online (… 1 gestoppt)“.
+
 ## „Alle Accounts wieder online“ nach „anderswo eingeloggt“ (Dezember 2026)
 
 - War ein Account „anderswo eingeloggt“ (z.B. weil du selbst damit gespielt hast) und wurde danach
