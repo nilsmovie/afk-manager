@@ -414,7 +414,8 @@ b) Bot (für Befehle und Buttons):
    nach "Alle offline", nach einem Server-Neustart (Massen-Kick) oder wenn ein
    Account länger als 10 Minuten weg war. Fliegt nur ein Account kurz raus und
    ist gleich wieder da, kommt keine Meldung. Selbst gestoppte Accounts zählen
-   nicht mit. Einstellbar: DISCORD_ALL_ONLINE_AFTER_MIN=10 in der .env.
+   nicht mit. "Anderswo eingeloggt" zählt dagegen als Ausfall: Startest du den
+   Account danach wieder und alle sind da, kommt "Alle Accounts wieder online". Einstellbar: DISCORD_ALL_ONLINE_AFTER_MIN=10 in der .env.
    In Klammern steht immer der Server - auch beim Standardserver (dessen Namen
    stellst du in der Verwaltung ein; sonst DASHBOARD_TITLE bzw. die Adresse).
 

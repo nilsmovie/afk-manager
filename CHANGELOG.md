@@ -1,5 +1,15 @@
 # Änderungen
 
+## „Alle Accounts wieder online“ nach „anderswo eingeloggt“ (Dezember 2026)
+
+- War ein Account „anderswo eingeloggt“ (z.B. weil du selbst damit gespielt hast) und wurde danach
+  wieder gestartet, kam kein „Alle Accounts wieder online“, obwohl alle da waren. Grund: Er galt
+  als „vom Benutzer gestoppt“, und die zählen seit der Start-Meldung nicht mehr mit.
+- Jetzt zählt „anderswo eingeloggt“ als Ausfall: Kommt er wieder und sind alle da, kommt die
+  Meldung – bei Accounts mit Glocke immer, ohne Glocke nach mehr als 10 Minuten (wie bei Kicks).
+  Mit dem Stop-Knopf gestoppte Accounts zählen weiterhin nicht mit.
+- Die Start-Meldung nennt solche Accounts „anderswo eingeloggt“ statt „gestoppt“.
+
 ## Discord-Chat-Kanal pro Server (November 2026)
 
 - In der Verwaltung lässt sich bei jedem Server unter „Bearbeiten“ optional eine Discord-Kanal-ID

@@ -865,6 +865,7 @@ function loadAccounts() {
           : undefined,
         // Vom Benutzer gestoppt -> bleibt auch nach einem Neustart des Managers aus, bis jemand startet
         ...(a.stopped === true ? { stopped: true } : {}),
+        ...(a.stopped === true && a.stoppedElsewhere === true ? { stoppedElsewhere: true } : {}),
       }));
       // Falls (z.B. nach einem Update) noch niemand als bevorzugte Chat-Quelle markiert ist,
       // ist das per Definition der erste Account in der Liste.
@@ -1286,6 +1287,7 @@ function cleanConnEntry(e) {
         ? { channelId: String(e.elsewhereNotice.channelId), messageId: String(e.elsewhereNotice.messageId) }
         : undefined,
       ...(e.stopped === true ? { stopped: true } : {}),
+      ...(e.stopped === true && e.stoppedElsewhere === true ? { stoppedElsewhere: true } : {}),
     },
   };
 }
@@ -1365,13 +1367,43 @@ function connKeysOfAccount(username) {
 }
 // "Vom Benutzer gestoppt" merken bzw. vergessen. Gestoppte Verbindungen bleiben auch nach einem
 // Neustart des Managers aus, bis jemand auf Start drueckt (Dashboard, Discord, Knopf).
-function setUserStopped(key, stopped) {
+// how.elsewhere: nicht vom Benutzer gestoppt, sondern weil der Account anderswo eingeloggt wurde
+// (kein Auto-Reconnect). Das zaehlt bei "Alle Accounts wieder online" als Ausfall - ein mit dem
+// Stop-Knopf gestoppter Account dagegen zaehlt gar nicht mit.
+function setUserStopped(key, stopped, how = {}) {
   const cs = connectionExists(key) ? connSettings(key) : null;
   if (!cs) return;
-  if (stopped ? cs.stopped === true : !cs.stopped) return; // schon so
-  if (stopped) cs.stopped = true;
-  else delete cs.stopped;
+  const elsewhere = !!(stopped && how.elsewhere);
+  if (stopped ? cs.stopped === true && !!cs.stoppedElsewhere === elsewhere : !cs.stopped) return; // schon so
+  if (stopped) {
+    cs.stopped = true;
+    if (elsewhere) cs.stoppedElsewhere = true;
+    else delete cs.stoppedElsewhere;
+  } else {
+    delete cs.stopped;
+    delete cs.stoppedElsewhere;
+  }
   saveConnSettings(key);
+  scheduleAllOnlineCheck(); // zaehlt jetzt anders bei "Alle Accounts online" -> gleich neu bewerten
+}
+let allOnlineCheckPending = false;
+function scheduleAllOnlineCheck() {
+  if (allOnlineCheckPending) return;
+  allOnlineCheckPending = true;
+  setTimeout(() => {
+    allOnlineCheckPending = false;
+    checkAllOnlineMessages();
+  }, 0);
+}
+// Mit dem Stop-Knopf / !stop gestoppt (zaehlt bei "Alle Accounts online" nicht mit)
+function isUserStopped(key) {
+  const cs = connSettings(key) || {};
+  return !!cs.stopped && !cs.stoppedElsewhere;
+}
+// Wegen "anderswo eingeloggt" aus (startet nicht von selbst, gilt aber als Ausfall)
+function isStoppedElsewhere(key) {
+  const cs = connSettings(key) || {};
+  return !!cs.stopped && !!cs.stoppedElsewhere;
 }
 // Vom Benutzer gestoppt: stoppen und merken
 function stopByUser(key) {
@@ -2715,7 +2747,8 @@ function startupServerStates() {
     if (!keys.length) continue;
     const active = keys.filter((k) => !(connSettings(k) || {}).stopped);
     const isOnline = (k) => bots[k] && bots[k].status === 'online';
-    out.push({ sv, total: active.length, online: active.filter(isOnline).length, stopped: keys.length - active.length, missing: active.filter((k) => !isOnline(k)) });
+    const elsewhere = keys.filter(isStoppedElsewhere).length;
+    out.push({ sv, total: active.length, online: active.filter(isOnline).length, stopped: keys.length - active.length - elsewhere, elsewhere, missing: active.filter((k) => !isOnline(k)) });
   }
   return out;
 }
@@ -2725,23 +2758,33 @@ function startupEmbed() {
   const base = { timestamp: r.startedIso || new Date().toISOString() };
   if (!r.active && !r.result) return { ...base, title: '🟢 AFK-Manager gestartet', description: r.intro, color: DISCORD_COLOR_OK };
   const states = startupServerStates();
-  const lines = states.map(({ sv, total, online, stopped, missing }) => {
+  const lines = states.map(({ sv, total, online, stopped, elsewhere, missing }) => {
     const name = `**${discordMd(sv.name)}**`;
-    const extra = stopped ? ` (+${stopped} gestoppt)` : '';
-    if (total === 0) return `⏹️ ${name}: alle gestoppt`;
-    const d = r.done[sv.id];
-    if (d) return `✅ ${name}: ${d.total}/${d.total} online${extra}`;
-    if (r.result === 'timeout') {
-      const names = missing.map((k) => discordMd(connUser(k)));
-      const fehlt = names.length > 8 ? `${names.slice(0, 8).join(', ')} und ${names.length - 8} weitere` : names.join(', ');
-      return `⚠️ ${name}: ${online}/${total} online${extra} – fehlt: ${fehlt}`;
-    }
-    return `⏳ ${name}: ${online}/${total} online${extra}`;
+    const extra = [stopped ? `+${stopped} gestoppt` : '', elsewhere ? `+${elsewhere} anderswo eingeloggt` : ''].filter(Boolean).join(', ');
+    if (total === 0) return `⏹️ ${name}: ${elsewhere && !stopped ? 'anderswo eingeloggt' : 'alle gestoppt'}`;
+    return startupLine(r, sv, name, total, online, extra ? ` (${extra})` : '', missing);
   });
   const list = lines.join('\n');
+  return startupEmbedFrom(r, base, states, list);
+}
+
+// Eine Zeile pro Server in der Start-Meldung
+function startupLine(r, sv, name, total, online, extra, missing) {
+  const d = r.done[sv.id];
+  if (d) return `✅ ${name}: ${d.total}/${d.total} online${extra}`;
+  if (r.result === 'timeout') {
+    const names = missing.map((k) => discordMd(connUser(k)));
+    const fehlt = names.length > 8 ? `${names.slice(0, 8).join(', ')} und ${names.length - 8} weitere` : names.join(', ');
+    return `⚠️ ${name}: ${online}/${total} online${extra} – fehlt: ${fehlt}`;
+  }
+  return `⏳ ${name}: ${online}/${total} online${extra}`;
+}
+
+function startupEmbedFrom(r, base, states, list) {
   const sumTotal = states.reduce((n, x) => n + x.total, 0);
   const sumStopped = states.reduce((n, x) => n + x.stopped, 0);
-  const stoppedText = sumStopped ? `, ${sumStopped} bleiben gestoppt` : '';
+  const sumElsewhere = states.reduce((n, x) => n + x.elsewhere, 0);
+  const stoppedText = (sumStopped ? `, ${sumStopped} bleiben gestoppt` : '') + (sumElsewhere ? `, ${sumElsewhere} anderswo eingeloggt` : '');
   const sumOnline = states.reduce((n, x) => n + (r.done[x.sv.id] ? x.total : x.online), 0);
   if (r.result === 'ok') {
     const aktiv = states.filter((x) => x.total > 0);
@@ -2884,9 +2927,10 @@ function checkAllOnlineMessages() {
     const total = keys.length;
     const isOnline = (k) => bots[k] && bots[k].status === 'online';
     const online = keys.filter(isOnline).length;
-    // "Alle" = alle, die laufen sollen: vom Benutzer gestoppte Verbindungen zaehlen nicht mit
-    // (sonst kaeme fuer einen Server mit einem gestoppten Account nie "Alle wieder online")
-    const active = keys.filter((k) => !(connSettings(k) || {}).stopped);
+    // "Alle" = alle, die laufen sollen: mit dem Stop-Knopf gestoppte Verbindungen zaehlen nicht mit
+    // (sonst kaeme fuer einen Server mit einem gestoppten Account nie "Alle wieder online").
+    // "Anderswo eingeloggt" zaehlt mit - das ist ein Ausfall, kein absichtliches Stoppen.
+    const active = keys.filter((k) => !isUserStopped(k));
     const activeTotal = active.length;
     const activeOnline = active.filter(isOnline).length;
     const stoppedCount = total - activeTotal;
@@ -2917,7 +2961,11 @@ function checkAllOnlineMessages() {
         st.notable = false;
       }
     }
-    if (activeOnline >= activeTotal) st.downSince = null;
+    if (activeOnline >= activeTotal) {
+      st.downSince = null;
+      // komplett, ohne dass etwas fehlte (z.B. der Fehlende wurde gestoppt): nichts mehr offen
+      if (activeTotal > 0) st.notable = false;
+    }
     st.last = online;
   }
 }
@@ -3277,8 +3325,9 @@ function startBot(username) {
     if (isDuplicateLogin) {
       const state = bots[username];
       if (state) state.manualStop = true;
-      // Auch ein Neustart des Managers startet ihn nicht - sonst flöge der echte Spieler raus
-      setUserStopped(username, true);
+      // Auch ein Neustart des Managers startet ihn nicht - sonst flöge der echte Spieler raus.
+      // Gilt aber als Ausfall: kommt er wieder, kommt auch "Alle Accounts wieder online".
+      setUserStopped(username, true, { elsewhere: true });
       logChat(username, '--- Account scheint anderswo eingeloggt zu sein, kein Auto-Reconnect (bitte manuell auf Start druecken, wenn du fertig bist) ---');
       if (isDefaultConn(username)) temporarilyDemotePrimary(username);
 
@@ -3287,6 +3336,8 @@ function startBot(username) {
       if (accForNotify && accForNotify.notifyElsewhere === false) {
         logChat(username, '--- Discord-Benachrichtigung "anderswo eingeloggt" ist fuer diesen Account deaktiviert ---');
       } else {
+        // Es gab eine Meldung -> sobald er wieder da ist, auch "Alle Accounts wieder online"
+        markNotableOutage(connServerId(username));
         // Ueber den Bot mit Start-Knopf (ohne Bot automatisch per Webhook, dann ohne Knopf)
         notifyDiscordChannelWithStartButton(
           username,
@@ -6000,7 +6051,8 @@ server.listen(PORT, () => {
   startStartupReport(
     MC_SERVER_HOST
       ? `Verbindet mit ${defaultServer.name.toLowerCase() === MC_SERVER_HOST.toLowerCase() ? MC_SERVER_HOST : `${defaultServer.name} (${MC_SERVER_HOST})`}, ${autoStartCount} Account(s) werden automatisch gestartet` +
-        `${allConnKeys().some((k) => (connSettings(k) || {}).stopped) ? `, ${allConnKeys().filter((k) => (connSettings(k) || {}).stopped).length} bleiben gestoppt` : ''}.`
+        `${allConnKeys().some(isUserStopped) ? `, ${allConnKeys().filter(isUserStopped).length} bleiben gestoppt` : ''}` +
+        `${allConnKeys().some(isStoppedElsewhere) ? `, ${allConnKeys().filter(isStoppedElsewhere).length} anderswo eingeloggt` : ''}.`
       : 'MC_SERVER_HOST fehlt in der .env - es startet kein Account.',
     !!MC_SERVER_HOST && autoStartCount > 0
   );
