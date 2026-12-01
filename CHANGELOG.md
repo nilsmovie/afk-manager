@@ -1,5 +1,24 @@
 # Änderungen
 
+## Diagnose bei Verbindungsabbrüchen (Dezember 2026)
+
+- Java: Die Log-Zeile beim Verbindungsende nennt jetzt den Grund und wie lange der Account drin
+  war, z.B. „Verbindung beendet (vom Server oder unterwegs abgebrochen (read ECONNRESET), nach
+  1.9 min)“ oder „(gekickt: Derzeit werden Wartungsarbeiten durchgeführt., vor dem Login)“.
+- Java: Blieb eine Verbindung nach einem nicht lesbaren Paket hängen, wurde sie zwar getrennt, aber
+  es kam kein Reconnect – der Account blieb weg und stand im Dashboard weiter auf „online“.
+  Jetzt verbindet er neu. Die irreführende Zeile „Fataler Fehler, erzwinge Reconnect“ (kam auch
+  bei normalen Verbindungsabbrüchen) gibt es nicht mehr.
+- Die 10-Minuten-Diagnose-Zeile zeigt, wie ausgelastet der Haupt-Thread und die Bedrock-Threads
+  sind (die 5 höchsten); beim Bedrock-Abbruch steht die Auslastung des Threads mit in der Zeile.
+- Hängt der Manager, schreibt er höchstens einmal pro Stunde ein kurzes Profil des Haupt-Threads
+  ins Log (welche Bibliotheken und Funktionen die Zeit brauchen). Abstand: `DIAG_PROFILE_MINUTES`
+  (0 = aus).
+- Hänger werden genauer erkannt: Die eingebaute Messung übersah Hänger beim Verarbeiten
+  eingehender Daten; jetzt misst zusätzlich ein einfacher Timer. Es können also mehr
+  „Prozess hing“-Zeilen kommen als vorher – das heißt nicht, dass es schlechter geworden ist.
+- Bedrock-Sichtweite standardmäßig 2 Chunks (vorher 4; die `.env.example` hatte schon 2).
+
 ## „Alle Accounts wieder online“ auch nach Stoppen und Starten (Dezember 2026)
 
 - Seit der Start-Meldung kam nach Stoppen und Wiederstarten eines Accounts kein „Alle Accounts

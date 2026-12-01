@@ -352,6 +352,9 @@ class FakeBedrockClient extends EventEmitter {
 
   queue (name, params) { if (this._closed) throw new Error('Verbindung ist geschlossen'); this.pakete.push([name, params]) }
   write (name, params) { this.queue(name, params) }
+  // Thread-Auslastung (nur der Thread-Client; vom Test mit c.auslastung = 0.97 gesetzt)
+  threadLoad () { return this.isThread && this.auslastung != null ? this.auslastung : null }
+  threadLoadTotal () { return this.threadLoad() }
   disconnect () { this.close() }
   close () {
     if (this._closed) return

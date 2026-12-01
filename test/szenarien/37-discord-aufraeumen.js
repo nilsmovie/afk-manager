@@ -85,9 +85,27 @@ module.exports = {
       c.stderr.on('data', (x) => { stderr += x })
       c.on('close', (status) => resolve({ status, stdout, stderr }))
     })
-    // Zeitraum 18.11.2026 00:01 - 05:00 Ortszeit (UTC+1)
-    const t0 = Date.UTC(2026, 10, 17, 23, 1) // 00:01 Ortszeit
-    const ende = Date.UTC(2026, 10, 18, 4, 0) // 05:00 Ortszeit
+    // Zeitraum 00:01 - 05:00 Ortszeit (Europe/Berlin) vor ein paar Tagen. Nicht fest eingetragen:
+    // Discord löscht paketweise nur Nachrichten, die jünger als 14 Tage sind - ein festes Datum
+    // ließ den Test nach zwei Wochen scheitern. Nächte mit Zeitumstellung werden übersprungen.
+    const berlinOffsetMin = (ms) => {
+      const s = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Berlin', timeZoneName: 'shortOffset' }).formatToParts(new Date(ms)).find((p) => p.type === 'timeZoneName').value
+      const m = /GMT([+-]\d+)(?::(\d+))?/.exec(s)
+      return m ? Number(m[1]) * 60 + Math.sign(Number(m[1])) * Number(m[2] || 0) : 0
+    }
+    const berlin = (y, mo, d, h, mi) => { const guess = Date.UTC(y, mo, d, h, mi); return guess - berlinOffsetMin(guess) * 60000 }
+    let tageZurueck = 3
+    let tag, t0, ende
+    for (;;) {
+      const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Berlin', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(Date.now() - tageZurueck * 86400000)).map((x) => [x.type, x.value]))
+      tag = { y: p.year, m: p.month, d: p.day }
+      t0 = berlin(Number(p.year), Number(p.month) - 1, Number(p.day), 0, 1) // 00:01 Ortszeit
+      ende = berlin(Number(p.year), Number(p.month) - 1, Number(p.day), 5, 0) // 05:00 Ortszeit
+      if (berlinOffsetMin(t0) === berlinOffsetMin(ende)) break
+      tageZurueck++
+    }
+    const deDatum = `${tag.d}.${tag.m}.${tag.y}`
+    const isoDatum = `${tag.y}-${tag.m}-${tag.d}`
     const vorbereiten = (verwalten) => {
       const d = fakeDiscord({ verwalten })
       d.add(t0 - 60 * 1000, BOT) // 00:00 - davor, bleibt
@@ -105,10 +123,10 @@ module.exports = {
     // ---------- Mit "Nachrichten verwalten": Pakete ----------
     let d = vorbereiten(true)
     let port = await starten(d)
-    const args = ['--kanal', KANAL, '--von', '18.11.2026 00:01', '--bis', '18.11.2026 05:00']
+    const args = ['--kanal', KANAL, '--von', `${deDatum} 00:01`, '--bis', `${deDatum} 05:00`]
     let r = await lauf(port, args)
     t.chk('Nur anzeigen: findet 236 Nachrichten (Bot + Webhook)', r.status === 0 && /236 Nachricht\(en\) vom AFK-Manager gefunden \(3 andere Nachrichten im Zeitraum bleiben stehen\)/.test(r.stdout), r.stdout + r.stderr)
-    t.chk('Nur anzeigen: Zeitraum in Ortszeit', /18\.11\.2026, 00:01:00 bis 18\.11\.2026, 05:00:59 \(Europe\/Berlin\)/.test(r.stdout), r.stdout)
+    t.chk('Nur anzeigen: Zeitraum in Ortszeit', r.stdout.includes(`${deDatum}, 00:01:00 bis ${deDatum}, 05:00:59 (Europe/Berlin)`), r.stdout)
     t.chk('Nur anzeigen: nichts gelöscht', d.msgs.length === 241 && /Nichts gelöscht/.test(r.stdout))
     r = await lauf(port, [...args, '--loeschen'])
     t.chk('Ohne Bestätigung (kein Terminal): nichts gelöscht', /Abgebrochen/.test(r.stdout) && d.msgs.length === 241, r.stdout)
@@ -122,7 +140,7 @@ module.exports = {
     // ---------- Ohne Recht: einzeln, Webhook über den Webhook ----------
     d = vorbereiten(false)
     port = await starten(d)
-    r = await lauf(port, ['--kanal', KANAL, '--von', '2026-11-18 00:01', '--bis', '2026-11-18 05:00', '--loeschen', '--ja'])
+    r = await lauf(port, ['--kanal', KANAL, '--von', `${isoDatum} 00:01`, '--bis', `${isoDatum} 05:00`, '--loeschen', '--ja'])
     t.chk('Ohne Recht: Hinweis und einzeln gelöscht', r.status === 0 && /darf keine Nachrichten verwalten/.test(r.stdout) && /Fertig: 236 gelöscht/.test(r.stdout), r.stdout + r.stderr)
     t.chk('Ohne Recht: Bot-Nachrichten einzeln, Webhook-Nachrichten über den Webhook', d.log.einzeln === 231 && d.log.webhook === 5 && d.log.abgelehnt === 1, d.log)
     t.chk('Ohne Recht: fremde Nachrichten bleiben', d.msgs.length === 5)

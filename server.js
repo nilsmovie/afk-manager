@@ -13,7 +13,8 @@ const microsoftLogin = require('./microsoft-login');
 microsoftLogin.install(); // Microsoft-Login: Ablehnung sofort erkennen statt 15 Min. weiter zu fragen
 const v8 = require('v8');
 const { promisify } = require('util');
-const { monitorEventLoopDelay } = require('perf_hooks');
+const { monitorEventLoopDelay, performance } = require('perf_hooks');
+const cpuProfil = require('./cpu-profil');
 
 // bedrock-protocol: optional, nur geladen wenn verfuegbar.
 // Wird mit "npm install" automatisch mitinstalliert.
@@ -103,7 +104,10 @@ const MC_BEDROCK_PORT = parseInt(process.env.MC_BEDROCK_PORT || '19132', 10);
 // dazu kommen alle Entity-Updates im weiten Umkreis. Das ist die Hauptlast des Prozesses.
 // Bei Bedarf in der .env aenderbar (MC_VIEW_DISTANCE / MC_BEDROCK_VIEW_DISTANCE).
 const MC_VIEW_DISTANCE = Math.max(2, parseInt(process.env.MC_VIEW_DISTANCE || '2', 10) || 2);
-const MC_BEDROCK_VIEW_DISTANCE = Math.max(2, parseInt(process.env.MC_BEDROCK_VIEW_DISTANCE || '4', 10) || 4);
+// Bedrock: auch hier 2 (frueher 4, die .env.example hatte schon 2). Weniger Umkreis = weniger
+// Nachrichten pro Account; Accounts an Farmen bekommen sonst tausende pro Sekunde, und kommt ihr
+// Thread mit dem Bestaetigen nicht hinterher, bricht der Server ab (SCTP-ABORT).
+const MC_BEDROCK_VIEW_DISTANCE = Math.max(2, parseInt(process.env.MC_BEDROCK_VIEW_DISTANCE || '2', 10) || 2);
 // Wie sich Bedrock-Accounts verbinden: 'auto' (Standard: NetherNet, wenn der Server es anbietet,
 // sonst RakNet), 'nethernet' oder 'raknet'. Seit Bedrock 26.60 nutzen Spieler NetherNet.
 const MC_BEDROCK_TRANSPORT = ['auto', 'nethernet', 'raknet'].includes(String(process.env.MC_BEDROCK_TRANSPORT || '').toLowerCase())
@@ -2357,6 +2361,30 @@ function extractReadableKickReason(raw) {
   }
 }
 
+// Warum eine Java-Verbindung zu Ende ging - fuer die Log-Zeile "Verbindung beendet (...)".
+// reason kommt von minecraft-protocol ('socketClosed', 'keepAliveError', ...), dazu der letzte
+// Kick bzw. Fehler DIESER Verbindung, falls er gerade erst kam (er erklaert dann das Ende).
+function describeJavaEnd(reason, lastKick, lastError) {
+  const recent = (x) => x && Date.now() - x.at < 15 * 1000;
+  const short = (s) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > 80 ? t.slice(0, 80) + '...' : t; };
+  if (recent(lastKick)) return `gekickt: ${short(lastKick.reason)}`;
+  const r = String(reason || '');
+  if (r === 'keepAliveError') return 'Server hat 30 s lang kein Lebenszeichen geschickt';
+  if (recent(lastError)) {
+    const m = short(lastError.message);
+    if (/ECONNRESET|EPIPE/.test(m)) return `vom Server oder unterwegs abgebrochen (${m})`;
+    if (/ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|ENOTFOUND/.test(m)) return `Netzwerkfehler (${m})`;
+    return `nach Fehler: ${m}`;
+  }
+  if (!r || r === 'socketClosed') return 'Server hat die Verbindung ohne Meldung geschlossen';
+  return short(r);
+}
+
+// Dauer einer Verbindung fuer die Log-Zeilen (wie bei Bedrock: "nach 2.3 min")
+function sessionLengthText(sinceMs) {
+  return sinceMs ? `nach ${((Date.now() - sinceMs) / 60000).toFixed(1)} min` : 'vor dem Login';
+}
+
 // ---------- Discord: Kick-Benachrichtigungen sammeln ----------
 // Wenn z.B. der Server neu startet oder das Internet kurz weg ist, werden oft ALLE
 // Accounts gleichzeitig gekickt. Statt dafuer eine einzelne Nachricht pro Account zu
@@ -3205,6 +3233,10 @@ function startBot(username) {
 
   const bot = mineflayer.createBot(options);
   attempt.ref = bot;
+  // Fuer die Log-Zeile beim Verbindungsende: wie lange war er drin, und was kam zuletzt?
+  let loggedInAt = 0;
+  let lastKick = null; // { reason, at }
+  let lastError = null; // { message, at }
   bots[username] = {
     bot,
     status: 'verbinde...',
@@ -3226,6 +3258,7 @@ function startBot(username) {
   bot.on('login', () => {
     if (bots[username]?.bot !== bot) return; // Event von einem bereits verworfenen alten Bot-Objekt
     bots[username].status = 'online';
+    if (!loggedInAt) loggedInAt = Date.now();
     markOnline(username);
     delete kickNotifyThrottle[username]; // erfolgreich verbunden -> naechster Kick ist wieder eine "neue" Meldung wert
 
@@ -3319,6 +3352,7 @@ function startBot(username) {
     const reasonText = typeof reason === 'string' ? reason : JSON.stringify(reason);
     const readableReason = extractReadableKickReason(reasonText);
     logChat(username, `--- gekickt: ${readableReason} ---`);
+    lastKick = { reason: readableReason, at: Date.now() };
 
     // Wenn der Account woanders eingeloggt wurde (z.B. am PC), NICHT automatisch reconnecten -
     // sonst kaempft der Bot mit dem echten Spieler um die Verbindung.
@@ -3356,37 +3390,48 @@ function startBot(username) {
   bot.on('error', (err) => {
     if (bots[username]?.bot !== bot) return;
     if (err && err.code === microsoftLogin.REJECTED) { msaLoginRejected(username, bot, err); return; }
-    logChat(username, `--- Fehler: ${err.message} ---`);
+    const message = String((err && err.message) || err);
+    logChat(username, `--- Fehler: ${message} ---`);
+    lastError = { message, at: Date.now() };
 
-    // Manche Fehler (z.B. "array size is abnormally large" von minecraft-protocol)
-    // schliessen die Verbindung NICHT automatisch - der Bot haengt dann als Zombie:
-    // technisch tot, aber kein 'end'-Event kommt, weshalb der Reconnect nicht greift.
-    // Loesung: nach Parse-/Netzwerk-Fehlern den Bot nach kurzer Verzoegerung hart abwuergen,
-    // damit das 'end'-Event ausgeloest wird und der normale Reconnect-Ablauf greift.
-    const isFatalParseError = (
-      err.message.includes('abnormally large') ||
-      err.message.includes('Parse error') ||
-      err.message.includes('Read error') ||
-      err.message.includes('Invalid') ||
+    // Netzwerkfehler (ECONNRESET, EPIPE, ETIMEDOUT): Die Bibliothek beendet die Verbindung dann
+    // selbst, gleich danach kommt 'end' und damit der normale Reconnect - hier passiert nichts.
+    // Manche Lesefehler (z.B. "array size is abnormally large" von minecraft-protocol) schliessen
+    // die Verbindung aber NICHT - der Bot haengt dann als Zombie: technisch tot, aber es kommt kein
+    // 'end'. Deshalb: Ist der Bot nach 2 s noch nicht beendet, wird er hart getrennt und neu
+    // verbunden. (forceKillBot koppelt ihn vorher ab, sein eigenes 'end' zaehlt dann nicht mehr -
+    // den Reconnect meldet deshalb connectionEnded hier selbst an. Frueher fehlte das: der Account
+    // blieb weg und stand im Dashboard weiter auf "online".)
+    const mayHang = (
+      message.includes('abnormally large') ||
+      message.includes('Parse error') ||
+      message.includes('Read error') ||
+      message.includes('Invalid') ||
       err.code === 'ECONNRESET' ||
       err.code === 'ETIMEDOUT' ||
       err.code === 'EPIPE'
     );
-
-    if (isFatalParseError) {
-      logChat(username, `--- Fataler Fehler, erzwinge Reconnect... ---`);
+    if (mayHang) {
       setTimeout(() => {
-        if (bots[username]?.bot === bot) {
-          forceKillBot(username);
-        }
+        if (bots[username]?.bot !== bot) return; // schon beendet (normaler Reconnect) oder gestoppt
+        logChat(username, '--- Verbindung reagiert nach dem Fehler nicht mehr - wird getrennt und neu aufgebaut ---');
+        forceKillBot(username);
+        connectionEnded(`haengt nach Fehler: ${message.length > 80 ? message.slice(0, 80) + '...' : message}`);
       }, 2000);
     }
   });
 
-  bot.on('end', () => {
+  bot.on('end', (reason) => {
     if (bots[username] && bots[username].bot === bot && bots[username].boat) bots[username].boat.stop();
     if (bots[username]?.bot !== bot) return; // schon durch Stop/Watchdog abgeloest - ignorieren
+    connectionEnded(describeJavaEnd(reason, lastKick, lastError));
+  });
+
+  // Ende dieser Verbindung: aufraeumen und (ausser nach Stop) den Reconnect anmelden.
+  // why = Grund fuer die Log-Zeile, z.B. "gekickt: ..." oder "vom Server oder unterwegs abgebrochen (...)"
+  function connectionEnded(why) {
     const state = bots[username];
+    const endInfo = `${why}, ${sessionLengthText(loggedInAt)}`;
     const wasManualStop = state ? state.manualStop : false;
     const accountStillExists = connectionExists(username);
     const wasBeingSequentiallyProcessed = currentlyProcessing === username;
@@ -3421,7 +3466,7 @@ function startBot(username) {
       // War Teil der laufenden Sequenz und hat NICHT geklappt -> nach laengerer Pause
       // DENSELBEN Account nochmal versuchen, bevor der naechste in der Liste drankommt
       currentlyProcessing = null;
-      logChat(username, `--- Verbindung beendet, erneuter Versuch in ${SEQUENTIAL_RETRY_DELAY_MS / 1000}s ---`);
+      logChat(username, `--- Verbindung beendet (${endInfo}), erneuter Versuch in ${SEQUENTIAL_RETRY_DELAY_MS / 1000}s ---`);
       scheduleSequentialRetry(username);
       return;
     }
@@ -3433,9 +3478,9 @@ function startBot(username) {
     // statt dass derjenige zuerst startet, dessen eigener Timer zufaellig zuerst ablief.
     if (state) state.status = `Reconnect-Versuch in ${RECONNECT_DELAY_MS / 1000}s...`;
     broadcastAccountList();
-    logChat(username, `--- Verbindung beendet, Reconnect-Versuch in ${RECONNECT_DELAY_MS / 1000}s ---`);
+    logChat(username, `--- Verbindung beendet (${endInfo}), Reconnect-Versuch in ${RECONNECT_DELAY_MS / 1000}s ---`);
     scheduleGroupedReconnect(username);
-  });
+  }
 }
 
 // ---------- Chat/Befehle ueber Bedrock senden ----------
@@ -3919,7 +3964,11 @@ function connectBedrockClient(username, acc, route) {
       const mins = info.connectedForMs != null ? (info.connectedForMs / 60000).toFixed(1) : '?';
       const lastData = info.lastDataAgoS != null ? `letzte Daten vor ${info.lastDataAgoS}s` : 'nie Daten';
       const pk = packetCounters.dropped ? `, Pakete gelesen/verworfen ${packetCounters.read}/${packetCounters.dropped}` : '';
-      console.warn(`[Diagnose] [${username}] NetherNet (${bots[username] && bots[username].webrtcBackend || '?'}) getrennt nach ${mins} min (${info.reason}), ${lastData}, ${info.msgs || 0} Nachrichten${pk}, Weg ${info.pair || '?'} - Verlauf: ${(info.events || []).join(', ') || 'keine Zustandswechsel'} - zuletzt ICE ${info.iceState}, WebRTC ${info.pcState}`);
+      // Wie ausgelastet war der eigene Thread waehrend dieser Verbindung? Nahe 100% = er kam mit den
+      // Nachrichten nicht hinterher (dann bricht der Server mit SCTP-ABORT ab)
+      const load = client && typeof client.threadLoadTotal === 'function' ? client.threadLoadTotal() : null;
+      const tl = load != null ? `, Thread ${Math.round(load * 100)}%` : '';
+      console.warn(`[Diagnose] [${username}] NetherNet (${bots[username] && bots[username].webrtcBackend || '?'}) getrennt nach ${mins} min (${info.reason}), ${lastData}, ${info.msgs || 0} Nachrichten${pk}${tl}, Weg ${info.pair || '?'} - Verlauf: ${(info.events || []).join(', ') || 'keine Zustandswechsel'} - zuletzt ICE ${info.iceState}, WebRTC ${info.pcState}`);
     } else if (name === 'webrtc-verbunden') {
       if (bots[username]) {
         bots[username].webrtcBackend = info.backend;
@@ -6003,19 +6052,78 @@ setInterval(() => {
 //  - Speicherverbrauch alle 10 Minuten -> zeigt ein langsames Wachstum (Speicherleck)
 //  - warum der Prozess beendet wurde -> fehlt die Zeile vor einem Neustart, wurde der Prozess
 //    hart abgeschossen (Speicher voll / Absturz), nicht normal beendet
+//  - haengt er, einmal pro Stunde ein kurzes Profil: WAS im Haupt-Thread die Zeit braucht
+//  - wie ausgelastet der Haupt-Thread und die Bedrock-Threads sind (100% = kommt nicht hinterher)
 const diagMb = (n) => Math.round(n / 1048576);
 const loopDelay = monitorEventLoopDelay({ resolution: 20 });
 loopDelay.enable();
 let lastMemoryLogAt = 0;
 let lastCpuUsage = process.cpuUsage();
 let lastCpuAt = Date.now();
+let lastLoopUse = performance.eventLoopUtilization();
+// Zusaetzlich eine eigene, einfache Messung: monitorEventLoopDelay uebersieht Haenger, die in
+// I/O-Callbacks oder Microtasks passieren (z.B. beim Verarbeiten eingehender Pakete) - ein
+// Timer, der zu spaet kommt, merkt jeden Haenger.
+const LAG_TICK_MS = 200;
+let lagLastAt = performance.now();
+let lagMaxMs = 0;
 setInterval(() => {
-  const maxMs = Math.round(loopDelay.max / 1e6);
+  const now = performance.now();
+  lagMaxMs = Math.max(lagMaxMs, now - lagLastAt - LAG_TICK_MS);
+  lagLastAt = now;
+}, LAG_TICK_MS).unref();
+
+// Profil des Haupt-Threads bei einem Haenger: hoechstens alle DIAG_PROFILE_MINUTES Minuten
+// (Standard 60, 0 = aus), nicht in den ersten 10 Minuten nach dem Start (da verbinden sich
+// gerade alle Accounts - das ist normal und sagt nichts ueber den Dauerbetrieb).
+const DIAG_PROFILE_MINUTES = (() => {
+  const v = parseInt(process.env.DIAG_PROFILE_MINUTES ?? '60', 10);
+  return Number.isFinite(v) && v >= 0 ? v : 60;
+})();
+const DIAG_PROFILE_SECONDS = 10;
+const DIAG_PROFILE_NOT_BEFORE_MS = 10 * 60 * 1000;
+const diagStartedAt = Date.now();
+let lastProfileAt = 0;
+let profileRunning = false;
+function maybeProfileMainThread(hangMs) {
+  if (!DIAG_PROFILE_MINUTES || profileRunning) return;
+  const now = Date.now();
+  if (now - diagStartedAt < DIAG_PROFILE_NOT_BEFORE_MS) return;
+  if (lastProfileAt && now - lastProfileAt < DIAG_PROFILE_MINUTES * 60 * 1000) return;
+  lastProfileAt = now;
+  profileRunning = true;
+  cpuProfil.profileMainThread(DIAG_PROFILE_SECONDS * 1000)
+    .then((summary) => {
+      for (const line of cpuProfil.profileLines(summary, `${DIAG_PROFILE_SECONDS} s, nach einem Hänger von ${hangMs} ms`)) console.warn(line);
+    })
+    .catch(() => {})
+    .finally(() => { profileRunning = false; });
+}
+
+// Auslastung der Bedrock-Threads seit der letzten Diagnose-Zeile, die hoechsten zuerst
+function bedrockThreadLoadText() {
+  const loads = [];
+  for (const [key, st] of Object.entries(bots)) {
+    const c = st && st.bot;
+    if (!c || typeof c.threadLoad !== 'function') continue;
+    const u = c.threadLoad();
+    if (u != null) loads.push([key, u]);
+  }
+  if (!loads.length) return '';
+  loads.sort((a, b) => b[1] - a[1]);
+  const shown = loads.slice(0, 5).map(([k, u]) => `${k} ${Math.round(u * 100)}%`).join(', ');
+  return `, Bedrock-Threads: ${shown}${loads.length > 5 ? ` (+${loads.length - 5} weitere)` : ''}`;
+}
+
+setInterval(() => {
+  const maxMs = Math.round(Math.max(loopDelay.max / 1e6, lagMaxMs));
   const p99Ms = Math.round(loopDelay.percentile(99) / 1e6);
   loopDelay.reset();
+  lagMaxMs = 0;
   const mem = process.memoryUsage();
   if (maxMs >= 1000) {
     console.warn(`[Diagnose] Prozess hing bis zu ${maxMs} ms (99% der Zeit unter ${p99Ms} ms) - RAM ${diagMb(mem.rss)} MB, Heap ${diagMb(mem.heapUsed)} MB`);
+    maybeProfileMainThread(maxMs);
   }
   if (Date.now() - lastMemoryLogAt >= 10 * 60 * 1000) {
     lastMemoryLogAt = Date.now();
@@ -6033,7 +6141,11 @@ setInterval(() => {
       bedrockPacketTotals.read = 0;
       bedrockPacketTotals.dropped = 0;
     }
-    console.log(`[Diagnose] RAM ${diagMb(mem.rss)} MB, Heap ${diagMb(mem.heapUsed)} von max. ${diagMb(limit)} MB, CPU ${cpuPct}%, ${Object.values(bots).filter((b) => b && b.bot).length} Bots verbunden${bedrockInfo}`);
+    // Haupt-Thread: Anteil der Zeit, in der er gearbeitet hat (100% = kommt nicht mehr hinterher)
+    const loopUse = performance.eventLoopUtilization();
+    const mainPct = Math.round(performance.eventLoopUtilization(loopUse, lastLoopUse).utilization * 100);
+    lastLoopUse = loopUse;
+    console.log(`[Diagnose] RAM ${diagMb(mem.rss)} MB, Heap ${diagMb(mem.heapUsed)} von max. ${diagMb(limit)} MB, CPU ${cpuPct}%, Hauptthread ${mainPct}%, ${Object.values(bots).filter((b) => b && b.bot).length} Bots verbunden${bedrockInfo}${bedrockThreadLoadText()}`);
   }
 }, 60 * 1000).unref();
 ['SIGINT', 'SIGTERM'].forEach((sig) => {
