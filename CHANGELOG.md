@@ -1,5 +1,22 @@
 # Änderungen
 
+## Weniger Last im Haupt-Thread bei Java (Dezember 2026)
+
+Die Profile im Log zeigten: Der Haupt-Thread (alle Java-Accounts, Webseite, Discord) lief dauerhaft
+bei 95 %, rund die Hälfte davon für Block-Objekte von mineflayer.
+
+- Block-Änderungen in der Nähe der Bots (Farmen) werden schlank verarbeitet: nur im Chunk
+  eintragen statt jedes Mal vier Block-Objekte zu bauen. Am Bot selbst und für Stellen, auf die
+  etwas wartet, bleibt alles wie vorher. Abschalten: `MC_LEAN_BLOCK_UPDATES=0`.
+- Steht ein Java-Bot ein paar Sekunden still auf dem Boden, pausiert seine Physik. Positionspakete
+  gehen weiter wie bisher; Teleport, Respawn, Rückstoß, Blockänderung am Bot, Steuerung, Fahrzeug
+  und alle 30 Sekunden ein Kontrollblick wecken sie sofort. Abschalten: `MC_PHYSICS_PAUSE=0`.
+- Diagnose-Zeile: „Java-Physik pausiert X/Y“ und „Java-Blockänderungen/s“.
+- Hauptthread-Profil: neue Zeile „Abläufe“ (Zeit inklusive allem, was eine Aufgabe aufruft);
+  die Messung selbst zählt nicht mehr mit.
+- Gemessen mit echtem mineflayer an einem Test-Server (15 Bots, 2000 Blockänderungen pro Sekunde
+  und Bot): Rechenzeit von 28 % auf 18 % eines Kerns.
+
 ## Diagnose bei Verbindungsabbrüchen (Dezember 2026)
 
 - Java: Die Log-Zeile beim Verbindungsende nennt jetzt den Grund und wie lange der Account drin
