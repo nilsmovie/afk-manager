@@ -89,10 +89,16 @@ module.exports = {
     t.chk('Bedrock-Abbruch: Thread-Auslastung in der Zeile', t.logEnthaelt(/\[Diagnose\] \[\.eins\] NetherNet \(\?\) getrennt nach 2\.5 min \(disconnected\), letzte Daten vor 0s, 300000 Nachrichten, Thread 97%, Weg/))
     t.bedrock('eins').trennen()
 
-    // 6) Hänger nach 10 Minuten: einmal ein Profil des Haupt-Threads
+    // 6) Hänger nach 10 Minuten: einmal ein Profil des Haupt-Threads. Damit es etwas zu messen gibt
+    //    (die Messung selbst zählt nicht mit), arbeitet der Test währenddessen in kleinen Stücken.
+    let fertig = false
+    const arbeit = () => { if (fertig) return; JSON.parse(JSON.stringify(Array.from({ length: 3000 }, (_, i) => ({ i, s: 'x' + i })))); setImmediate(arbeit) }
     haengen(1500)
+    arbeit()
     t.chk('Hänger: Profil des Haupt-Threads', await t.warteBis(() => t.logEnthaelt(/\[Diagnose\] Hauptthread-Profil \(10 s, nach einem Hänger von \d+ ms\): \d+ % beschäftigt - nach Bereich: /), 3 * 60 * 1000), t.log.filter((z) => /Hauptthread-Profil|Prozess hing/.test(z)))
-    t.chk('...mit den teuersten Funktionen', await t.warteBis(() => t.logEnthaelt(/\[Diagnose\] Hauptthread-Profil - teuerste Funktionen: .+ \d+(,\d)? %/), 30000))
+    fertig = true
+    t.chk('...mit den teuersten Funktionen', await t.warteBis(() => t.logEnthaelt(/\[Diagnose\] Hauptthread-Profil - teuerste Funktionen: .+ \d+(,\d)? %/), 30000), t.log.filter((z) => /Hauptthread-Profil/.test(z)))
+    t.chk('...die Messung selbst zählt nicht mit', !t.log.some((z) => /Hauptthread-Profil.*cpu-profil\.js/.test(z)), t.log.filter((z) => /Hauptthread-Profil/.test(z)))
     await t.warte(60 * 1000)
     haengen(1500)
     await t.warte(3 * 60 * 1000)
