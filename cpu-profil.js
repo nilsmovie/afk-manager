@@ -64,12 +64,29 @@ function summarizeProfile (profile, { topAreas = 8, topFunctions = 10 } = {}) {
     }
     return fallback
   }
+  // Die Messung selbst (dieses Modul und alles, was es aufruft) zaehlt nicht mit - sonst stuende
+  // "cpu-profil.js" mit ein paar Prozent in der Liste, obwohl es ohne Messung gar nicht laeuft
+  const isOwn = (cf) => !!cf && !!cf.url && /cpu-profil\.js$/.test(cf.url)
+  const ownCache = new Map()
+  const fromMeasurement = (id) => {
+    if (ownCache.has(id)) return ownCache.get(id)
+    const chain = []
+    let result = false
+    for (let p = id, guard = 0; p != null && guard < 400; p = parent.get(p), guard++) {
+      if (ownCache.has(p)) { result = ownCache.get(p); break }
+      chain.push(p)
+      if (isOwn((nodes.get(p) || {}).callFrame)) { result = true; break }
+    }
+    for (const c of chain) ownCache.set(c, result)
+    return result
+  }
   const samples = (profile && profile.samples) || []
   const deltas = (profile && profile.timeDeltas) || []
   const selfUs = new Map()
   let total = 0
   for (let i = 0; i < samples.length; i++) {
     const d = Math.max(0, Number(deltas[i]) || 0)
+    if (fromMeasurement(samples[i])) continue
     total += d
     selfUs.set(samples[i], (selfUs.get(samples[i]) || 0) + d)
   }
@@ -93,12 +110,60 @@ function summarizeProfile (profile, { topAreas = 8, topFunctions = 10 } = {}) {
     functions.set(key, (functions.get(key) || 0) + us)
   }
   const pct = (us) => (total > 0 ? Math.round((us / total) * 1000) / 10 : 0)
-  const top = (map, n) => [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(([name, us]) => ({ name, pct: pct(us) })).filter((x) => x.pct >= 0.5)
+  const top = (map, n, min = 0.5) => [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(([name, us]) => ({ name, pct: pct(us) })).filter((x) => x.pct >= min)
+
+  // Ablaeufe: Zeit INKLUSIVE allem, was eine Funktion aufruft (z.B. die ganze Physik eines Bots
+  // oder das Verarbeiten von Block-Aenderungen). Nur mineflayer (dort sitzt pro Paketart bzw.
+  // Aufgabe eine Funktion) und eigene Dateien - die Stream-Rohre dazwischen (readable-stream,
+  // Entpacken, Rahmen) wuerden sonst alles mit "100 %" ueberdecken. Rekursion zaehlt nicht doppelt.
+  const isFlow = (url) => !!url && !url.startsWith('node:') && (url.includes('/mineflayer/') || !url.includes('/node_modules/'))
+  const subtree = new Map()
+  const rootId = (profile && profile.nodes && profile.nodes[0] && profile.nodes[0].id)
+  const sumOf = (id) => {
+    // iterativ (tiefe Stapel), Ergebnis in subtree
+    const stack = [[id, false]]
+    while (stack.length) {
+      const [n, done] = stack.pop()
+      const node = nodes.get(n)
+      if (!node) continue
+      if (done) {
+        let s = selfUs.get(n) || 0
+        for (const c of node.children || []) s += subtree.get(c) || 0
+        subtree.set(n, s)
+      } else {
+        stack.push([n, true])
+        for (const c of node.children || []) stack.push([c, false])
+      }
+    }
+  }
+  const inclusive = new Map()
+  if (rootId != null) {
+    sumOf(rootId)
+    const walk = [[rootId, new Set()]]
+    while (walk.length) {
+      const [n, onPath] = walk.pop()
+      const node = nodes.get(n)
+      if (!node) continue
+      const cf = node.callFrame || {}
+      let path = onPath
+      if (isFlow(cf.url)) {
+        const key = `${cf.functionName || '(anonym)'} (${shortPlace(cf.url)}:${(Number(cf.lineNumber) || 0) + 1})`
+        if (!onPath.has(key)) {
+          inclusive.set(key, (inclusive.get(key) || 0) + (subtree.get(n) || 0))
+          path = new Set(onPath)
+          path.add(key)
+        }
+      }
+      for (const c of node.children || []) walk.push([c, path])
+    }
+  }
+
   return {
     totalMs: Math.round(total / 1000),
     busyPct: total > 0 ? Math.round(((total - idle) / total) * 100) : 0,
     areas: top(areas, topAreas),
     functions: top(functions, topFunctions),
+    flows: top(inclusive, 8, 1),
   }
 }
 
@@ -126,10 +191,12 @@ function profileMainThread (ms) {
 function profileLines (summary, label) {
   if (!summary) return []
   const list = (xs) => xs.map((x) => `${x.name} ${String(x.pct).replace('.', ',')} %`).join(', ') || '-'
-  return [
+  const lines = [
     `[Diagnose] Hauptthread-Profil (${label}): ${summary.busyPct} % beschäftigt - nach Bereich: ${list(summary.areas)}`,
     `[Diagnose] Hauptthread-Profil - teuerste Funktionen: ${list(summary.functions)}`,
   ]
+  if (summary.flows && summary.flows.length) lines.push(`[Diagnose] Hauptthread-Profil - Abläufe (mit allem, was sie aufrufen): ${list(summary.flows)}`)
+  return lines
 }
 
 module.exports = { profileMainThread, summarizeProfile, profileLines, areaOf }

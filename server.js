@@ -15,6 +15,7 @@ const v8 = require('v8');
 const { promisify } = require('util');
 const { monitorEventLoopDelay, performance } = require('perf_hooks');
 const cpuProfil = require('./cpu-profil');
+const javaEntlastung = require('./java-entlastung');
 
 // bedrock-protocol: optional, nur geladen wenn verfuegbar.
 // Wird mit "npm install" automatisch mitinstalliert.
@@ -104,6 +105,12 @@ const MC_BEDROCK_PORT = parseInt(process.env.MC_BEDROCK_PORT || '19132', 10);
 // dazu kommen alle Entity-Updates im weiten Umkreis. Das ist die Hauptlast des Prozesses.
 // Bei Bedarf in der .env aenderbar (MC_VIEW_DISTANCE / MC_BEDROCK_VIEW_DISTANCE).
 const MC_VIEW_DISTANCE = Math.max(2, parseInt(process.env.MC_VIEW_DISTANCE || '2', 10) || 2);
+// Java-Entlastung (java-entlastung.js), beide Standard an, mit 0 in der .env aus:
+//  - MC_PHYSICS_PAUSE: Physik pausieren, solange ein Bot nur still steht
+//  - MC_LEAN_BLOCK_UPDATES: Block-Aenderungen in der Umgebung schlank verarbeiten
+const MC_PHYSICS_PAUSE = !/^(0|false|nein|no|aus)$/i.test(process.env.MC_PHYSICS_PAUSE || '');
+const MC_LEAN_BLOCK_UPDATES = !/^(0|false|nein|no|aus)$/i.test(process.env.MC_LEAN_BLOCK_UPDATES || '');
+const javaBlockCounter = { n: 0 }; // Block-Aenderungen aller Java-Bots (fuer die Diagnose-Zeile)
 // Bedrock: auch hier 2 (frueher 4, die .env.example hatte schon 2). Weniger Umkreis = weniger
 // Nachrichten pro Account; Accounts an Farmen bekommen sonst tausende pro Sekunde, und kommt ihr
 // Thread mit dem Bestaetigen nicht hinterher, bricht der Server ab (SCTP-ABORT).
@@ -3261,6 +3268,10 @@ function startBot(username) {
     if (!loggedInAt) loggedInAt = Date.now();
     markOnline(username);
     delete kickNotifyThrottle[username]; // erfolgreich verbunden -> naechster Kick ist wieder eine "neue" Meldung wert
+    // Haupt-Thread entlasten (siehe java-entlastung.js): Block-Aenderungen schlank verarbeiten,
+    // Physik pausieren, solange er nur still steht
+    if (MC_LEAN_BLOCK_UPDATES) javaEntlastung.attachLeanBlockUpdates(bot, { counter: javaBlockCounter });
+    if (MC_PHYSICS_PAUSE) javaEntlastung.attachIdlePhysics(bot);
 
     // Falls dieser Account eigentlich die gewuenschte Chat-Quelle ist, aber gerade temporaer
     // verdraengt wurde (z.B. weil er woanders eingeloggt war) -> jetzt automatisch zurueckwechseln
@@ -6115,6 +6126,26 @@ function bedrockThreadLoadText() {
   return `, Bedrock-Threads: ${shown}${loads.length > 5 ? ` (+${loads.length - 5} weitere)` : ''}`;
 }
 
+// Java-Entlastung (java-entlastung.js): bei wie vielen Bots ist die Physik gerade pausiert, und
+// wie viele Block-Aenderungen pro Sekunde kamen seit der letzten Zeile an (Farmen in der Naehe)?
+let lastJavaBlockCount = 0;
+let lastJavaBlockAt = Date.now();
+function javaReliefText() {
+  let java = 0;
+  let paused = 0;
+  for (const st of Object.values(bots)) {
+    const p = st && st.bot && st.bot.__physikPause;
+    if (!p) continue;
+    java++;
+    if (p.paused) paused++;
+  }
+  const now = Date.now();
+  const perSec = Math.round((javaBlockCounter.n - lastJavaBlockCount) / Math.max(1, (now - lastJavaBlockAt) / 1000));
+  lastJavaBlockCount = javaBlockCounter.n;
+  lastJavaBlockAt = now;
+  return `${java ? `, Java-Physik pausiert ${paused}/${java}` : ''}${MC_LEAN_BLOCK_UPDATES && javaBlockCounter.n ? `, Java-Blockänderungen/s ${perSec}` : ''}`;
+}
+
 setInterval(() => {
   const maxMs = Math.round(Math.max(loopDelay.max / 1e6, lagMaxMs));
   const p99Ms = Math.round(loopDelay.percentile(99) / 1e6);
@@ -6145,7 +6176,7 @@ setInterval(() => {
     const loopUse = performance.eventLoopUtilization();
     const mainPct = Math.round(performance.eventLoopUtilization(loopUse, lastLoopUse).utilization * 100);
     lastLoopUse = loopUse;
-    console.log(`[Diagnose] RAM ${diagMb(mem.rss)} MB, Heap ${diagMb(mem.heapUsed)} von max. ${diagMb(limit)} MB, CPU ${cpuPct}%, Hauptthread ${mainPct}%, ${Object.values(bots).filter((b) => b && b.bot).length} Bots verbunden${bedrockInfo}${bedrockThreadLoadText()}`);
+    console.log(`[Diagnose] RAM ${diagMb(mem.rss)} MB, Heap ${diagMb(mem.heapUsed)} von max. ${diagMb(limit)} MB, CPU ${cpuPct}%, Hauptthread ${mainPct}%, ${Object.values(bots).filter((b) => b && b.bot).length} Bots verbunden${javaReliefText()}${bedrockInfo}${bedrockThreadLoadText()}`);
   }
 }, 60 * 1000).unref();
 ['SIGINT', 'SIGTERM'].forEach((sig) => {

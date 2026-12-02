@@ -676,6 +676,30 @@ Eigene Threads für Bedrock-Accounts
    Kostet etwa 80 MB RAM pro Bedrock-Account. RakNet-Accounts laufen wie bisher
    im Haupt-Thread. Abschalten: MC_BEDROCK_THREADS=0
 
+Weniger Rechenlast bei Java
+   Alle Java-Accounts laufen im Haupt-Thread (zusammen mit Webseite und Discord).
+   Bei vielen Accounts lief er dauerhaft bei 95 %. Zwei Dinge kosteten unnötig Zeit
+   (Datei java-entlastung.js):
+   - Block-Änderungen in der Nähe (Farmen: Pflanzen, Wasser, Kolben ...): mineflayer
+     baut für jede einzelne vier Block-Objekte, die niemand braucht. Jetzt wird der
+     Block nur im Chunk eingetragen - dieselben Daten. Der volle Weg bleibt für
+     Blöcke direkt am Bot und für Stellen, auf die etwas wartet (Abbauen, Bauen).
+     Abschalten: MC_LEAN_BLOCK_UPDATES=0
+   - Physik im Stillstand: Jeder Bot rechnet 20-mal pro Sekunde, ob er fällt oder
+     rutscht. Steht er ein paar Sekunden still auf dem Boden, wird das pausiert.
+     Die Positionspakete gehen weiter wie bisher - für den Server sieht er aus wie
+     ein still stehender Spieler. Sofort wieder an: Teleport, Respawn, Rückstoß,
+     Block direkt am Bot geändert, Steuerung (Bewegungs-Widget), Fahrzeug - und zur
+     Sicherheit alle 30 Sekunden. Nicht pausiert wird im Wasser, in Lava, in
+     Spinnweben, in der Luft und solange eine Taste gedrückt ist.
+     Abschalten: MC_PHYSICS_PAUSE=0
+   Die Diagnose-Zeile zeigt beides:
+      ..., Java-Physik pausiert 15/18, Java-Blockänderungen/s 12000, ...
+   Das Aufteilen der Java-Accounts auf mehrere Kerne (wie bei Bedrock) wäre auch
+   möglich, ist aber ein großer Umbau (Inventar, Steuerung, Boot, Chat greifen
+   direkt auf den Bot zu) - erst lohnt es sich zu messen, was die beiden Punkte
+   oben bringen.
+
 Warum fliegen Accounts raus? (Log lesen)
    Java: Bei jedem Verbindungsende steht der Grund und wie lange er drin war:
       [Account] --- Verbindung beendet (GRUND, nach 2.3 min), Reconnect-Versuch in 10s ---
@@ -702,7 +726,10 @@ Warum fliegen Accounts raus? (Log lesen)
       [Diagnose] Hauptthread-Profil (10 s, nach einem Hänger von 1288 ms): 94 % beschäftigt
                  - nach Bereich: minecraft-protocol 31 %, mineflayer 22 %, ...
       [Diagnose] Hauptthread-Profil - teuerste Funktionen: ...
-   (nicht in den ersten 10 Minuten nach dem Start; Abstand in Minuten mit
+      [Diagnose] Hauptthread-Profil - Abläufe (mit allem, was sie aufrufen): ...
+   ("Abläufe" zählt die ganze Arbeit einer Aufgabe zusammen, z.B. alles rund um
+   Block-Änderungen oder die Physik - daran sieht man am besten, was teuer ist;
+   nicht in den ersten 10 Minuten nach dem Start; Abstand in Minuten mit
    DIAG_PROFILE_MINUTES in der .env, 0 = aus).
    Nachschauen, z.B. für den letzten Tag:
       sudo journalctl -u afk-manager --since "1 day ago" | grep -E "Verbindung beendet \(|NetherNet getrennt|Hauptthread"
