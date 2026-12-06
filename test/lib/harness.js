@@ -273,6 +273,9 @@ class FakeJavaBot extends EventEmitter {
   fehler (msg, code) { const e = new Error(msg); if (code) e.code = code; this.emit('error', e) }
   // json: optional der Aufbau der Nachricht wie im Spiel ({ text, color, extra: [...] }) fuer Farben
   chatEmpfangen (text, json) { this.emit('message', { toString: () => text, ...(json || {}) }) }
+  // Spielerliste (Tab-Liste) wie bei mineflayer: bot.players + playerJoined/playerLeft
+  spielerDazu (name, uuid) { const p = { username: name, uuid: uuid || null }; this.players[name] = p; this.emit('playerJoined', p) }
+  spielerWeg (name) { const p = this.players[name]; if (!p) return; delete this.players[name]; this.emit('playerLeft', p) }
   code (data = {}) { this.opts.onMsaCode({ user_code: 'TESTCODE', verification_uri: 'https://www.microsoft.com/link', expires_in: 900, message: 'Code', ...data }) }
   // Microsoft-Login fertig (Code eingegeben), Server-Login steht noch aus
   angemeldet () { this._client.emit('session', { selectedProfile: { name: this.username } }) }
