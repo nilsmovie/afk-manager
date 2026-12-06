@@ -27,6 +27,16 @@ const t0 = realNow()
 // Mitternacht - dann setzt die Tagesstatistik mitten im Test zurueck). "uhrzeit: 20" startet um
 // 20 Uhr, "uhrzeit: [10, 13]" in Phase 1 um 10 und in Phase 2 um 13 Uhr.
 const startUhr = new RealDate(t0)
+// Alle Phasen eines Szenarios laufen am selben Testtag - sonst sieht Phase 2 nach einem echten
+// Tageswechsel (Lauf ueber Mitternacht) einen neuen Tag und die Tagesstatistik ist leer.
+const lauf0 = process.env.TEST_LAUF_DIR || path.join(REPO, 'test', '.lauf', `${path.basename(szenarioDatei, '.js')}-${process.pid}`)
+const tagDatei = path.join(lauf0, '.testtag')
+if (PHASE > 1) {
+  try {
+    const [y, m, d] = fs.readFileSync(tagDatei, 'utf8').trim().split('-').map(Number)
+    if (y && m && d) startUhr.setFullYear(y, m - 1, d)
+  } catch (_) { /* erste Phase hat keinen Tag hinterlegt - dann heute */ }
+}
 const uhrzeit = Array.isArray(szenario.uhrzeit) ? szenario.uhrzeit[PHASE - 1] : szenario.uhrzeit
 startUhr.setHours(uhrzeit != null ? uhrzeit : 10, 0, 0, 0)
 let sprung = startUhr.getTime() - t0
@@ -45,10 +55,11 @@ global.setInterval = (fn, ms, ...a) => realSetInterval(fn, Math.max(1, (Number(m
 const warteEcht = (ms) => new Promise((r) => realSetTimeout(r, ms))
 
 // ---------- Arbeitsordner (frische Kopie des Programms) ----------
-const lauf = process.env.TEST_LAUF_DIR || path.join(REPO, 'test', '.lauf', `${path.basename(szenarioDatei, '.js')}-${process.pid}`)
+const lauf = lauf0
 if (PHASE === 1) {
   fs.rmSync(lauf, { recursive: true, force: true })
   fs.mkdirSync(lauf, { recursive: true })
+  fs.writeFileSync(tagDatei, `${startUhr.getFullYear()}-${startUhr.getMonth() + 1}-${startUhr.getDate()}`)
   for (const f of fs.readdirSync(REPO)) {
     if (/\.(js|html)$/.test(f)) fs.copyFileSync(path.join(REPO, f), path.join(lauf, f))
   }
