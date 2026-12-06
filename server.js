@@ -1467,6 +1467,26 @@ function getBackoffDelay(username) {
 }
 const RECONNECT_DELAY_MS = 10 * 1000; // 10 Sekunden
 
+// ---------- Vor dem Reconnect: steht der Account noch in der Spielerliste? (nur Java) ----------
+// Loggt sich jemand mit einem Account selbst ein, kickt der Server normalerweise den Bot mit
+// "duplicate_login" - dann gibt es ohnehin keinen Auto-Reconnect. Manchmal kommt die Meldung aber
+// nicht an (die Verbindung wird hart zurueckgesetzt, "read ECONNRESET"). Ohne Meldung verband
+// sich der Bot nach 10 s neu und warf den Spieler wieder raus.
+// Deshalb: Endet eine Verbindung OHNE Kick-Meldung, schaut der Account kurz bevor er wieder dran
+// ist in die Spielerliste (Tab-Liste) der anderen Java-Bots auf demselben Server:
+//  - nicht drin (oder kein anderer Bot zum Nachsehen da) -> Reconnect wie bisher
+//  - gerade NEU dazugekommen -> jemand hat sich eingeloggt -> wie "anderswo eingeloggt"
+//  - noch drin, aber nicht neu (der Server hat den alten Eintrag evtl. noch nicht entfernt) ->
+//    warten und alle paar Sekunden nachsehen; verschwindet er, Reconnect; steht er nach einer
+//    Minute immer noch drin -> wie "anderswo eingeloggt"
+// Abschalten: MC_ELSEWHERE_TABLIST=0
+const ELSEWHERE_TABLIST = process.env.MC_ELSEWHERE_TABLIST !== '0';
+const TABLIST_CONFIRM_MS = 60 * 1000;   // so lange nach dem Abbruch darf ein alter Eintrag stehen bleiben
+const TABLIST_POLL_MS = 2500;           // Abstand der Blicke in die Liste, waehrend der Account wartet
+const TABLIST_SETTLE_MS = 10 * 1000;    // Liste eines Beobachters gilt erst so lange nach SEINEM Login (vorher ist jeder "neu")
+const TABLIST_LOOKBACK_MS = 5 * 1000;   // "neu dazugekommen" zaehlt ab so kurz VOR dem Abbruch (Pakete koennen sich ueberholen)
+const recentTabListJoins = new Map();   // "<Server>|n:<name>" bzw. "<Server>|u:<uuid>" -> Zeitpunkt
+
 // ---------- Sequentieller Start/Reconnect ----------
 // Egal ob "Alle starten", Autostart nach einem Neustart, oder alle Accounts wurden
 // gleichzeitig vom Server gekickt: es wird IMMER strikt einer nach dem anderen abgearbeitet,
@@ -1520,6 +1540,11 @@ function wakeLoginSiblings(key) {
 // opts.probe:  der eine Probe-Versuch am Ende einer Bedrock-Pause
 function requestBotStart(username, opts = {}) {
   if (opts.manual) setUserStopped(username, false);
+  // Wer selbst auf Start drueckt, will ihn jetzt - kein Warten auf die Spielerliste mehr
+  if (opts.manual && bots[username] && bots[username].tabCheck) {
+    bots[username].tabCheck = null;
+    if (reconnectTimers[username] && !bots[username].bot) { clearTimeout(reconnectTimers[username]); delete reconnectTimers[username]; }
+  }
   // Wer einen pausierten Login (zu viele unbenutzte Codes) wieder startet, faengt neu an zu zaehlen.
   // Automatische Starts (z.B. einer anderen Verbindung desselben Accounts) heben die Pause nicht auf.
   const msaAccount = connUser(username);
@@ -1636,8 +1661,116 @@ function advanceSequentialQueue() {
     advanceSequentialQueue();
     return;
   }
+  // Verbindung endete ohne Kick-Meldung: erst in die Spielerliste schauen (siehe ELSEWHERE_TABLIST)
+  if (holdForTabList(username)) {
+    advanceSequentialQueue();
+    return;
+  }
 
   attemptSequentialStart(username);
+}
+
+// ---------- Spielerliste der anderen Bots (siehe ELSEWHERE_TABLIST) ----------
+function normUuid(u) {
+  const s = String(u || '').replace(/-/g, '').toLowerCase();
+  return /^[0-9a-f]{32}$/.test(s) ? s : null;
+}
+function tabListKeys(name, uuid) {
+  const out = [];
+  if (typeof name === 'string' && name) out.push(`n:${name.toLowerCase()}`);
+  const u = normUuid(uuid);
+  if (u) out.push(`u:${u}`);
+  return out;
+}
+// Ein Beobachter-Bot hat jemanden neu in seiner Liste (seine eigene Liste ist schon eingeschwungen)
+function noteTabListJoin(serverId, player) {
+  if (!player) return;
+  const now = Date.now();
+  for (const k of tabListKeys(player.username, player.uuid)) recentTabListJoins.set(`${serverId}|${k}`, now);
+  if (recentTabListJoins.size > 500) {
+    for (const [k, at] of recentTabListJoins) if (now - at > 10 * 60 * 1000) recentTabListJoins.delete(k);
+  }
+}
+function tabListJoinedSince(serverId, who, since) {
+  return tabListKeys(who.name, who.uuid).some((k) => (recentTabListJoins.get(`${serverId}|${k}`) || 0) >= since);
+}
+// Andere Java-Bots, die gerade auf demselben Server online sind
+function tabListObservers(username) {
+  const sid = connServerId(username);
+  const out = [];
+  for (const k of allConnKeys()) {
+    if (k === username || isBedrockAccount(k) || connServerId(k) !== sid) continue;
+    const st = bots[k];
+    if (st && st.bot && st.status === 'online' && st.bot.players && typeof st.bot.players === 'object') out.push(st);
+  }
+  return out;
+}
+function tabListHas(observers, who) {
+  const name = who.name ? who.name.toLowerCase() : null;
+  const uuid = normUuid(who.uuid);
+  for (const st of observers) {
+    for (const p of Object.values(st.bot.players)) {
+      if (!p) continue;
+      if (uuid && normUuid(p.uuid) === uuid) return true;
+      if (name && typeof p.username === 'string' && p.username.toLowerCase() === name) return true;
+    }
+  }
+  return false;
+}
+// 'free' (nicht drin / niemand zum Nachsehen), 'new' (gerade neu dazugekommen) oder 'present'
+function tabListVerdict(username, chk) {
+  const observers = tabListObservers(username);
+  if (!observers.length || !tabListHas(observers, chk)) return 'free';
+  if (tabListJoinedSince(connServerId(username), chk, chk.joinSince)) return 'new';
+  return 'present';
+}
+// Wird aufgerufen, wenn der Account in der Warteschlange dran waere. true = (noch) nicht starten.
+function holdForTabList(username) {
+  const st = bots[username];
+  const chk = st && st.tabCheck;
+  if (!chk) return false;
+  const verdict = tabListVerdict(username, chk);
+  if (verdict === 'free') { st.tabCheck = null; return false; }
+  if (verdict === 'new') { stopElsewhereByTabList(username, chk, 'gerade neu dazugekommen'); return true; }
+  logChat(username, `--- ${chk.name} steht noch in der Spielerliste der anderen Bots - Reconnect wartet (vielleicht ist der Account woanders eingeloggt) ---`);
+  st.status = 'Noch in der Spielerliste – Reconnect wartet...';
+  broadcastAccountList();
+  scheduleTabListLook(username, chk);
+  return true;
+}
+function scheduleTabListLook(username, chk) {
+  if (reconnectTimers[username]) clearTimeout(reconnectTimers[username]);
+  reconnectTimers[username] = setTimeout(() => {
+    delete reconnectTimers[username];
+    const st = bots[username];
+    if (!st || st.tabCheck !== chk || st.bot || st.manualStop || !connectionExists(username)) return;
+    const verdict = tabListVerdict(username, chk);
+    if (verdict === 'new') { stopElsewhereByTabList(username, chk, 'gerade neu dazugekommen'); return; }
+    if (verdict === 'present' && Date.now() - chk.endedAt >= TABLIST_CONFIRM_MS) {
+      stopElsewhereByTabList(username, chk, `steht seit ${Math.round((Date.now() - chk.endedAt) / 1000)} s nach dem Abbruch noch drin`);
+      return;
+    }
+    if (verdict === 'present') { scheduleTabListLook(username, chk); return; }
+    // Nicht mehr drin: wieder in die Warteschlange (dort wird beim Drankommen nochmal geschaut)
+    logChat(username, `--- ${chk.name} ist nicht mehr in der Spielerliste - Reconnect ---`);
+    pendingReconnectSet.add(username);
+    st.status = 'Warteschlange...';
+    broadcastAccountList();
+    advanceSequentialQueue();
+  }, TABLIST_POLL_MS);
+}
+// Laut Spielerliste ist jemand mit dem Account eingeloggt -> wie beim Kick "duplicate_login"
+function stopElsewhereByTabList(username, chk, detail) {
+  const st = bots[username];
+  if (st) {
+    st.tabCheck = null;
+    st.status = 'gestoppt';
+  }
+  if (reconnectTimers[username]) { clearTimeout(reconnectTimers[username]); delete reconnectTimers[username]; }
+  pendingReconnectSet.delete(username);
+  markLoggedInElsewhere(username,
+    `--- ${chk.name} ist laut Spielerliste der anderen Bots auf dem Server (${detail}) - Account scheint anderswo eingeloggt zu sein, kein Auto-Reconnect (bitte manuell auf Start druecken, wenn du fertig bist) ---`);
+  broadcastAccountList();
 }
 
 function forceKillBot(username) {
@@ -3258,6 +3391,14 @@ function startBot(username) {
     boat: ingame.createBoatDriver(bot, (m) => console.log(`[${username}] ${m}`)),
   };
   ingame.trackWorldName(bot); // fuer die Anzeige "Welt: ..." in der Bewegung
+  // Wer kommt neu in die Spielerliste? (fuer die Pruefung vor dem Reconnect anderer Accounts)
+  if (ELSEWHERE_TABLIST) {
+    bot.on('playerJoined', (player) => {
+      const st = bots[username];
+      if (!st || st.bot !== bot || !st.tabListSince || Date.now() - st.tabListSince < TABLIST_SETTLE_MS) return;
+      noteTabListJoin(connServerId(username), player);
+    });
+  }
   broadcastAccountList();
   // Microsoft-Login fertig (z.B. Code eingegeben) - der Login beim Server kommt erst danach
   if (bot._client && typeof bot._client.on === 'function') bot._client.on('session', () => msaAuthDone(username, bot));
@@ -3266,6 +3407,8 @@ function startBot(username) {
     if (bots[username]?.bot !== bot) return; // Event von einem bereits verworfenen alten Bot-Objekt
     bots[username].status = 'online';
     if (!loggedInAt) loggedInAt = Date.now();
+    // Nach jedem Login baut mineflayer die Spielerliste neu auf (alle gelten kurz als "neu")
+    bots[username].tabListSince = Date.now();
     markOnline(username);
     delete kickNotifyThrottle[username]; // erfolgreich verbunden -> naechster Kick ist wieder eine "neue" Meldung wert
     // Haupt-Thread entlasten (siehe java-entlastung.js): Block-Aenderungen schlank verarbeiten,
@@ -3372,27 +3515,7 @@ function startBot(username) {
     // lesbaren Kurzfassung ggf. gar nicht mehr vorkommt.
     const isDuplicateLogin = /duplicate_login|already_connected|logged in from another location/i.test(reasonText);
     if (isDuplicateLogin) {
-      const state = bots[username];
-      if (state) state.manualStop = true;
-      // Auch ein Neustart des Managers startet ihn nicht - sonst flöge der echte Spieler raus.
-      // Gilt aber als Ausfall: kommt er wieder, kommt auch "Alle Accounts wieder online".
-      setUserStopped(username, true, { elsewhere: true });
-      logChat(username, '--- Account scheint anderswo eingeloggt zu sein, kein Auto-Reconnect (bitte manuell auf Start druecken, wenn du fertig bist) ---');
-      if (isDefaultConn(username)) temporarilyDemotePrimary(username);
-
-      // Pro Account abschaltbar (Dashboard, nur Owner/Admin). Standard: an.
-      const accForNotify = connSettings(username);
-      if (accForNotify && accForNotify.notifyElsewhere === false) {
-        logChat(username, '--- Discord-Benachrichtigung "anderswo eingeloggt" ist fuer diesen Account deaktiviert ---');
-      } else {
-        // Es gab eine Meldung -> sobald er wieder da ist, auch "Alle Accounts wieder online"
-        markNotableOutage(connServerId(username));
-        // Ueber den Bot mit Start-Knopf (ohne Bot automatisch per Webhook, dann ohne Knopf)
-        notifyDiscordChannelWithStartButton(
-          username,
-          `🔐 **${connLabel(username)}** ist anderswo eingeloggt. Kein Auto-Reconnect – klick unten, wenn du fertig gespielt hast:`
-        ).then((sent) => rememberElsewhereNotice(username, sent)).catch(() => {});
-      }
+      markLoggedInElsewhere(username, '--- Account scheint anderswo eingeloggt zu sein, kein Auto-Reconnect (bitte manuell auf Start druecken, wenn du fertig bist) ---');
     } else {
       queueKickNotification(username, readableReason);
     }
@@ -3488,6 +3611,19 @@ function startBot(username) {
     // betroffenen Accounts gesammelt und danach strikt von OBEN NACH UNTEN abgearbeitet -
     // statt dass derjenige zuerst startet, dessen eigener Timer zufaellig zuerst ablief.
     if (state) state.status = `Reconnect-Versuch in ${RECONNECT_DELAY_MS / 1000}s...`;
+    // Ohne Kick-Meldung beendet (z.B. "read ECONNRESET"): Bevor er wieder dran ist, schaut er in
+    // die Spielerliste der anderen Bots - vielleicht hat sich jemand mit dem Account eingeloggt
+    // und die Meldung "anderswo eingeloggt" kam nur nicht an (siehe ELSEWHERE_TABLIST)
+    if (state && ELSEWHERE_TABLIST && loggedInAt && !lastKick) {
+      const endedAt = Date.now();
+      state.tabCheck = {
+        name: (bot._client && bot._client.username) || bot.username,
+        uuid: (bot._client && bot._client.uuid) || null,
+        endedAt,
+        // Das eigene Einloggen dieses Bots zaehlt nicht als "neu dazugekommen"
+        joinSince: Math.max(endedAt - TABLIST_LOOKBACK_MS, loggedInAt + TABLIST_SETTLE_MS),
+      };
+    }
     broadcastAccountList();
     logChat(username, `--- Verbindung beendet (${endInfo}), Reconnect-Versuch in ${RECONNECT_DELAY_MS / 1000}s ---`);
     scheduleGroupedReconnect(username);
@@ -4268,6 +4404,7 @@ function stopBot(username) {
     clearTimeout(reconnectTimers[username]);
     delete reconnectTimers[username];
   }
+  if (bots[username]) bots[username].tabCheck = null; // wartet nicht mehr auf die Spielerliste
   // Falls der Account gerade nur in der Warteschlange wartet oder aktiv dran ist
   pendingReconnectSet.delete(username);
   bpFor(username).waiting.delete(username);
@@ -4700,6 +4837,32 @@ function pickBestAvailableUsername(excludeUsername) {
   if (found) return found.username;
   found = candidates.find((a) => bots[a.username] && bots[a.username].status !== 'gestoppt');
   return found ? found.username : null;
+}
+
+// Der Account ist anderswo eingeloggt (Kick "duplicate_login" oder laut Spielerliste der anderen
+// Bots): NICHT automatisch neu verbinden - sonst kaempft der Bot mit dem echten Spieler um die
+// Verbindung. Auch ein Neustart des Managers startet ihn nicht. Gilt aber als Ausfall: kommt er
+// wieder, kommt auch "Alle Accounts wieder online".
+function markLoggedInElsewhere(username, logLine) {
+  const state = bots[username];
+  if (state) state.manualStop = true;
+  setUserStopped(username, true, { elsewhere: true });
+  logChat(username, logLine);
+  if (isDefaultConn(username)) temporarilyDemotePrimary(username);
+
+  // Pro Account abschaltbar (Dashboard, nur Owner/Admin). Standard: an.
+  const accForNotify = connSettings(username);
+  if (accForNotify && accForNotify.notifyElsewhere === false) {
+    logChat(username, '--- Discord-Benachrichtigung "anderswo eingeloggt" ist fuer diesen Account deaktiviert ---');
+  } else {
+    // Es gab eine Meldung -> sobald er wieder da ist, auch "Alle Accounts wieder online"
+    markNotableOutage(connServerId(username));
+    // Ueber den Bot mit Start-Knopf (ohne Bot automatisch per Webhook, dann ohne Knopf)
+    notifyDiscordChannelWithStartButton(
+      username,
+      `🔐 **${connLabel(username)}** ist anderswo eingeloggt. Kein Auto-Reconnect – klick unten, wenn du fertig gespielt hast:`
+    ).then((sent) => rememberElsewhereNotice(username, sent)).catch(() => {});
+  }
 }
 
 // Wird aufgerufen, wenn die aktuelle Chat-Quelle woanders eingeloggt wurde (Duplicate-Login).

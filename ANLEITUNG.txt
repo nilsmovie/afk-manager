@@ -177,6 +177,16 @@ Gut zu wissen:
    ("anderswo eingeloggt"). Er verbindet sich dann bewusst NICHT automatisch
    neu - auch nicht nach einem Neustart des Managers. Drücke wieder auf Start,
    wenn du fertig bist.
+   Manchmal kommt die Meldung "anderswo eingeloggt" beim Bot nicht an (die
+   Verbindung wird nur hart getrennt). Deshalb schaut ein Java-Account nach einem
+   Abbruch OHNE Kick-Meldung vor dem Reconnect in die Spielerliste (Tab-Liste)
+   der anderen Java-Bots auf demselben Server: Ist sein Name dort gerade neu
+   aufgetaucht oder steht er eine Minute nach dem Abbruch immer noch drin, gilt
+   er als "anderswo eingeloggt" (gestoppt, Meldung mit Start-Knopf). Ist der Name
+   nicht drin oder ist kein anderer Java-Bot auf dem Server, verbindet er wie
+   bisher nach 10 Sekunden neu. Abschalten: MC_ELSEWHERE_TABLIST=0 in der .env.
+   (Bedrock braucht das nicht: Dort kommt man gar nicht auf den Server, solange
+   der Bot noch drin ist - also den Account vorher stoppen.)
  - Beim Programmstart werden alle Accounts automatisch gestartet - außer denen,
    die vorher gestoppt waren (Stop im Dashboard, !stop, "Alle stoppen",
    "anderswo eingeloggt" oder neu angelegt und noch nie gestartet). Die bleiben
@@ -716,6 +726,13 @@ Warum fliegen Accounts raus? (Log lesen)
                                    hing danach - der Manager trennt sie selbst
                                    und verbindet neu.
    "vor dem Login" statt "nach ... min" = er flog schon beim Verbinden raus.
+   Ohne Kick-Meldung (alles außer "gekickt: ...") schaut der Account vor dem
+   Reconnect in die Spielerliste der anderen Java-Bots auf dem Server (siehe
+   "Gut zu wissen" bei der Zeitleiste). Dazu gehören diese Zeilen:
+      ... steht noch in der Spielerliste der anderen Bots - Reconnect wartet
+      ... ist nicht mehr in der Spielerliste - Reconnect
+      ... ist laut Spielerliste der anderen Bots auf dem Server (...) - Account
+          scheint anderswo eingeloggt zu sein, kein Auto-Reconnect
    Bedrock: Zeile "[Diagnose] [Account] NetherNet getrennt ..." (siehe oben).
    "SCTP-ABORT vom Server" mit "Thread" nahe 100% heißt: Der Account bekommt mehr
    Nachrichten, als sein Thread bestätigen kann (meist an einer Farm, bei vielen

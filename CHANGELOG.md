@@ -1,5 +1,23 @@
 # Änderungen
 
+## „Anderswo eingeloggt“ auch ohne Kick-Meldung erkennen (Dezember 2026)
+
+Loggt man sich mit einem Java-Account selbst ein, kickt der Server den Bot normalerweise mit
+„duplicate_login“ – dann verbindet er nicht neu. Manchmal kommt diese Meldung aber nicht an (die
+Verbindung wird nur hart getrennt, „read ECONNRESET“). Dann verband sich der Bot nach 10 Sekunden
+neu und warf den Spieler wieder raus.
+
+- Endet eine Java-Verbindung ohne Kick-Meldung, schaut der Account vor dem Reconnect in die
+  Spielerliste (Tab-Liste) der anderen Java-Bots auf demselben Server.
+- Ist sein Name dort gerade neu aufgetaucht, gilt er sofort als „anderswo eingeloggt“ (gestoppt,
+  Discord-Meldung mit Start-Knopf, Chat-Quelle weicht aus – wie beim Kick).
+- Steht nur noch der alte Eintrag drin (der Server hat den Abbruch noch nicht bemerkt), wartet der
+  Reconnect: Verschwindet der Name, verbindet er neu; steht er nach einer Minute immer noch drin,
+  gilt er als „anderswo eingeloggt“.
+- Nicht in der Liste, Kick mit Meldung oder kein anderer Java-Bot auf dem Server: Reconnect wie
+  bisher nach 10 Sekunden. Start im Dashboard/Discord wirkt sofort.
+- Abschalten: `MC_ELSEWHERE_TABLIST=0`.
+
 ## Weniger Last im Haupt-Thread bei Java (Dezember 2026)
 
 Die Profile im Log zeigten: Der Haupt-Thread (alle Java-Accounts, Webseite, Discord) lief dauerhaft
