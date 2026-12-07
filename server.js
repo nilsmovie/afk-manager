@@ -16,6 +16,7 @@ const { promisify } = require('util');
 const { monitorEventLoopDelay, performance } = require('perf_hooks');
 const cpuProfil = require('./cpu-profil');
 const javaEntlastung = require('./java-entlastung');
+const dialoge = require('./dialoge');
 
 // bedrock-protocol: optional, nur geladen wenn verfuegbar.
 // Wird mit "npm install" automatisch mitinstalliert.
@@ -3391,6 +3392,8 @@ function startBot(username) {
     boat: ingame.createBoatDriver(bot, (m) => console.log(`[${username}] ${m}`)),
   };
   ingame.trackWorldName(bot); // fuer die Anzeige "Welt: ..." in der Bewegung
+  // Dialoge vom Server (eigene Fenster mit Text, Eingaben und Knoepfen, ab 1.21.6) fuers Dashboard
+  dialoge.trackDialogs(bot, { onLog: (m) => console.log(`[${username}] [Dialog] ${m}`) });
   // Wer kommt neu in die Spielerliste? (fuer die Pruefung vor dem Reconnect anderer Accounts)
   if (ELSEWHERE_TABLIST) {
     bot.on('playerJoined', (player) => {
@@ -5255,9 +5258,65 @@ app.get('/api/inventory/:username', requireAccountAccess, (req, res) => {
   const bot = javaBotFor(req, res);
   if (!bot) return;
   try {
-    res.json(ingame.inventorySnapshot(bot, { formatTitle: windowTitleFor(bot) }));
+    const fmt = windowTitleFor(bot);
+    const snap = ingame.inventorySnapshot(bot, { formatTitle: fmt });
+    snap.dialog = dialoge.dialogSnapshot(bot, fmt);
+    res.json(snap);
   } catch (e) {
     res.status(500).json({ error: e.message });
+  }
+});
+
+// ---------- Dialoge vom Server (siehe dialoge.js) ----------
+// Das Dashboard schickt nur, welcher Dialog (seq), welcher Knopf und die Eingaben - was der Knopf
+// tut, steht im Dialog vom Server. Gleiche Rechte wie Klicks in einem Fenster.
+function dialogValues(v) {
+  if (v === undefined || v === null) return {};
+  if (typeof v !== 'object' || Array.isArray(v) || Object.keys(v).length > 50) return null;
+  for (const [k, x] of Object.entries(v)) {
+    if (!/^[A-Za-z0-9_]{1,64}$/.test(k)) return null;
+    if (!(typeof x === 'boolean' || (typeof x === 'number' && Number.isFinite(x)) || (typeof x === 'string' && x.length <= 2000))) return null;
+  }
+  return v;
+}
+app.post('/api/inventory/:username/dialog-action', requireAccountAccess, (req, res) => {
+  const bot = javaBotFor(req, res);
+  if (!bot) return;
+  const key = req.params.username;
+  const b = req.body || {};
+  const seq = Number(b.seq);
+  const button = Number(b.button);
+  const values = dialogValues(b.values);
+  if (!Number.isInteger(seq) || !Number.isInteger(button) || button < 0 || button > 200 || !values) {
+    return res.status(400).json({ error: 'Ungültige Eingabe' });
+  }
+  try {
+    const r = dialoge.dialogAction(bot, seq, button, values, {
+      fmt: windowTitleFor(bot),
+      sendCommand: (cmd) => {
+        const sent = sendChatMessage(key, `/${cmd}`);
+        if (!sent.ok) throw new Error(sent.error);
+      },
+    });
+    const what = { command: `→ Befehl ${r.detail}`, custom: `→ Antwort an den Server (${r.detail})`, dialog: '→ anderer Dialog',
+      copy: '→ Text kopiert', suggest: '→ Befehl vorgeschlagen', url: `→ Link ${String(r.url || '').slice(0, 120)}`, none: '' }[r.did] || '';
+    auditWeb(req, 'Dialog-Knopf', key, `„${r.label}“${r.title ? ` in „${r.title}“` : ''} ${what}`.trim());
+    res.json(r);
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+app.post('/api/inventory/:username/dialog-close', requireAccountAccess, (req, res) => {
+  const bot = javaBotFor(req, res);
+  if (!bot) return;
+  const seq = (req.body || {}).seq;
+  if (seq !== undefined && !Number.isInteger(seq)) return res.status(400).json({ error: 'Ungültige Eingabe' });
+  try {
+    const r = dialoge.dialogDismiss(bot, seq, windowTitleFor(bot));
+    if (r.wasOpen) auditWeb(req, 'Dialog ausgeblendet', req.params.username, r.title ? `„${r.title}“` : '');
+    res.json(r);
+  } catch (e) {
+    res.status(400).json({ error: e.message });
   }
 });
 
