@@ -284,6 +284,10 @@ class FakeJavaBot extends EventEmitter {
   fehler (msg, code) { const e = new Error(msg); if (code) e.code = code; this.emit('error', e) }
   // json: optional der Aufbau der Nachricht wie im Spiel ({ text, color, extra: [...] }) fuer Farben
   chatEmpfangen (text, json) { this.emit('message', { toString: () => text, ...(json || {}) }) }
+  // Dialog vom Server (Java ab 1.21.6): NBT-Compound (prismarine-nbt) oder Nummer in der Registry
+  dialogZeigen (d) { this._client.emit('show_dialog', { dialog: typeof d === 'number' ? { dialog: d } : { data: d } }) }
+  dialogWeg () { this._client.emit('clear_dialog', {}) }
+  dialogRegistry (eintraege) { this._client.emit('registry_data', { id: 'minecraft:dialog', entries: eintraege }) }
   // Spielerliste (Tab-Liste) wie bei mineflayer: bot.players + playerJoined/playerLeft
   spielerDazu (name, uuid) { const p = { username: name, uuid: uuid || null }; this.players[name] = p; this.emit('playerJoined', p) }
   spielerWeg (name) { const p = this.players[name]; if (!p) return; delete this.players[name]; this.emit('playerLeft', p) }

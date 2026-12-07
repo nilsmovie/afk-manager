@@ -1219,6 +1219,42 @@
   .win-cursor .slot { width: 34px; flex: 0 0 34px; cursor: default; border-color: var(--accent-strong); }
   .win-cursor .c-text { flex: 1 1 160px; min-width: 0; }
   .win-hint { font-size: 11.5px; color: var(--text-sub); margin-top: 10px; }
+  /* Dialog vom Server (Java ab 1.21.6) */
+  .inv-dialog .win-title { white-space: normal; overflow-wrap: anywhere; }
+  .dlg-note { font-size: 12px; color: #e0a030; margin: -2px 0 8px; }
+  .dlg-body { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; font-size: 13.5px; }
+  .dlg-body:empty { display: none; }
+  .dlg-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+  .dlg-item { display: flex; align-items: center; gap: 10px; }
+  .dlg-item .slot { width: 40px; flex: 0 0 40px; cursor: default; }
+  .dlg-unsup { font-size: 12px; color: var(--text-sub); font-style: italic; }
+  .dlg-inputs { display: flex; flex-direction: column; margin-bottom: 4px; }
+  .dlg-inputs:empty { display: none; }
+  .dlg-label { display: block; font-size: 12.5px; color: var(--text-sub); margin-bottom: 4px; }
+  .inv-dialog textarea {
+    width: 100%; margin-bottom: 10px; font-family: inherit; font-size: 14px; padding: 10px 12px; border-radius: 9px;
+    border: 1px solid var(--border-color); background: var(--bg-input); color: var(--input-text); resize: vertical;
+  }
+  .inv-dialog textarea:focus { outline: none; border-color: var(--accent); }
+  .inv-dialog .dlg-check { display: flex; align-items: center; gap: 8px; font-size: 13.5px; margin: 2px 0 12px; cursor: pointer; }
+  .inv-dialog .dlg-check input { width: auto; margin: 0; accent-color: var(--accent); }
+  .inv-dialog input[type="range"] { padding: 0; accent-color: var(--accent); }
+  .dlg-range-val { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text); }
+  .dlg-buttons { display: grid; grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr)); gap: 6px; }
+  .dlg-buttons:empty { display: none; }
+  button.dlg-btn {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 40px; margin: 0;
+    background: color-mix(in srgb, var(--accent) 16%, transparent); border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+    color: var(--text); overflow-wrap: anywhere;
+  }
+  button.dlg-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 28%, transparent); }
+  button.dlg-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  button.dlg-btn.exit { background: transparent; border-color: var(--border-color); }
+  .dlg-cmd { font-size: 11px; opacity: 0.72; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .dlg-exit { display: flex; justify-content: center; gap: 6px; margin-top: 8px; }
+  .dlg-exit button { min-width: 50%; }
+  .dlg-wait { font-size: 12.5px; color: var(--text-sub); margin-top: 8px; }
+  @media (max-width: 520px) { .dlg-buttons { grid-template-columns: repeat(var(--cols-m, 1), minmax(0, 1fr)); } }
   .inv-detail .d-lore { display: flex; flex-direction: column; gap: 1px; margin: 3px 0 2px; color: var(--text-sub); }
   .inv-detail .d-help { font-size: 11.5px; color: var(--text-sub); margin-top: 6px; }
   .inv-detail .d-name small { font-weight: 400; color: var(--text-sub); }
@@ -1527,6 +1563,19 @@
       </div>
       <div class="inv-status" id="invStatus">Account auswählen.</div>
       <div class="inv-body" id="invBody" hidden>
+        <div class="inv-dialog" id="invDialog" hidden>
+          <div class="win-head">
+            <div class="win-title" id="dlgTitle"></div>
+            <button class="small ghost win-close" id="dlgHideBtn" title="Nur hier ausblenden – der Server bekommt davon nichts mit">✕ Ausblenden</button>
+          </div>
+          <div class="dlg-note" id="dlgNote" hidden></div>
+          <div class="dlg-body" id="dlgBody"></div>
+          <div class="dlg-inputs" id="dlgInputs"></div>
+          <div class="dlg-buttons" id="dlgButtons"></div>
+          <div class="dlg-exit" id="dlgExit"></div>
+          <div class="dlg-wait" id="dlgWait" hidden>⏳ Warte auf Antwort vom Server …</div>
+          <div class="win-hint">Fenster vom Server (Dialog). Die Knöpfe machen dasselbe wie im Spiel.</div>
+        </div>
         <div class="inv-window" id="invWindow" hidden>
           <div class="win-head">
             <div class="win-title" id="winTitle"></div>
@@ -3326,6 +3375,17 @@ function invIconFail(img) {
 
 function renderInventory() {
   if (!invData) return;
+  // Ein Dialog vom Server liegt wie im Spiel über allem
+  const dlg = invData.dialog;
+  document.getElementById('invDialog').hidden = !dlg;
+  if (dlg) {
+    document.getElementById('invWindow').hidden = true;
+    document.getElementById('invNormal').hidden = true;
+    renderDialog(dlg);
+    renderVehicleHint();
+    return;
+  }
+  dlgShownSeq = null;
   const win = invData.window;
   document.getElementById('invWindow').hidden = !win;
   document.getElementById('invNormal').hidden = !!win;
@@ -3764,13 +3824,132 @@ document.getElementById('winCloseBtn').addEventListener('click', winClose);
 
 // Esc schließt das Fenster (wie im Spiel) - nicht beim Tippen und nicht, wenn ein Dialog offen ist
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || e.defaultPrevented || !invData || !invData.window) return;
+  if (e.key !== 'Escape' || e.defaultPrevented || !invData || !(invData.window || invData.dialog)) return;
   if (msgOverlay.classList.contains('open')) return;
   const t = e.target;
   if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
   if (!document.getElementById('invCard').getClientRects().length) return;
+  if (invData.dialog) {
+    // Server-Dialog: nur ausblenden, und nur wenn der Server Esc erlaubt
+    if (invData.dialog.canEscape) { e.preventDefault(); dlgHide(); }
+    return;
+  }
   e.preventDefault();
   winClose();
+});
+
+// ---------- Dialog vom Server (Java ab 1.21.6, siehe dialoge.js) ----------
+// Wird nur neu aufgebaut, wenn ein ANDERER Dialog kommt - sonst wären Eingaben beim Abruf weg
+let dlgShownSeq = null;
+const DLG_LABEL_WIDTH = (w) => Math.max(120, Math.min(640, Math.round((Number(w) || 200) * 1.6)));
+function dlgPlain(line) { return stripPua(String((line && line.text) || '')).trim(); }
+function renderDialog(d) {
+  const busy = !!d.waiting;
+  document.getElementById('dlgWait').hidden = !busy;
+  if (dlgShownSeq === d.seq) {
+    for (const b of document.querySelectorAll('#invDialog button.dlg-btn')) b.disabled = busy || b.dataset.ok !== '1';
+    return;
+  }
+  dlgShownSeq = d.seq;
+  document.getElementById('dlgTitle').innerHTML = dlgPlain(d.title) ? lineHtml(d.title) : 'Fenster vom Server';
+  const note = document.getElementById('dlgNote');
+  note.hidden = !(d.unsupported && d.unsupported.length);
+  note.textContent = note.hidden ? '' : `Nicht alles davon kann das Dashboard anzeigen: ${d.unsupported.join(', ')}`;
+  document.getElementById('dlgBody').innerHTML = (d.body || []).map((b) => {
+    if (b.kind === 'text') return `<div class="dlg-text">${lineHtml(b.line)}</div>`;
+    if (b.kind === 'item' && b.item) {
+      const it = b.item;
+      const name = it.custom && it.customSegs ? lineHtml({ text: it.custom, segs: it.customSegs }) : escapeHtml(winItemName(it));
+      return `<div class="dlg-item"><span class="slot" title="${escapeHtml(winTooltip(it))}">${slotInner(it)}</span><div><b>${escapeHtml(it.count > 1 ? `${it.count}× ` : '')}${name}</b>${b.description ? `<div class="dlg-text">${lineHtml(b.description)}</div>` : ''}</div></div>`;
+    }
+    return `<div class="dlg-unsup">(${escapeHtml(b.what || 'Inhalt')} – kann das Dashboard nicht anzeigen)</div>`;
+  }).join('');
+  document.getElementById('dlgInputs').innerHTML = (d.inputs || []).map((i, n) => {
+    const id = `dlgIn${n}`;
+    const style = `style="max-width:${DLG_LABEL_WIDTH(i.width)}px"`;
+    const key = escapeHtml(i.key || '');
+    const label = (show) => (show && dlgPlain(i.label) ? `<label class="dlg-label" for="${id}">${lineHtml(i.label)}</label>` : '');
+    if (i.kind === 'text') {
+      const attrs = `id="${id}" data-key="${key}" data-kind="text" maxlength="${Number(i.maxLength) || 32}" ${style} aria-label="${escapeHtml(dlgPlain(i.label) || i.key)}"`;
+      return `<div class="dlg-field">${label(i.labelVisible)}${i.multiline
+        ? `<textarea ${attrs} rows="${Math.max(2, Math.min(8, Number(i.maxLines) || 4))}">${escapeHtml(i.initial)}</textarea>`
+        : `<input type="text" ${attrs} value="${escapeHtml(i.initial)}" autocomplete="off" />`}</div>`;
+    }
+    if (i.kind === 'boolean') {
+      return `<label class="dlg-check"><input type="checkbox" id="${id}" data-key="${key}" data-kind="boolean"${i.initial ? ' checked' : ''} /> <span>${lineHtml(i.label)}</span></label>`;
+    }
+    if (i.kind === 'option') {
+      const opts = i.options.map((o) => `<option value="${escapeHtml(o.id)}"${o.id === i.initial ? ' selected' : ''}>${escapeHtml(dlgPlain(o.display) || o.id)}</option>`).join('');
+      return `<div class="dlg-field">${label(i.labelVisible)}<select id="${id}" data-key="${key}" data-kind="option" ${style}>${opts}</select></div>`;
+    }
+    if (i.kind === 'range') {
+      const step = i.step ? i.step : 'any';
+      return `<div class="dlg-field"><label class="dlg-label" for="${id}">${lineHtml(i.label)}: <span class="dlg-range-val" id="${id}v">${escapeHtml(dlgNum(i.initial))}</span></label>` +
+        `<input type="range" id="${id}" data-key="${key}" data-kind="range" min="${escapeHtml(i.lo)}" max="${escapeHtml(i.hi)}" step="${escapeHtml(step)}" value="${escapeHtml(i.initial)}" ${style} oninput="document.getElementById('${id}v').textContent = dlgNum(Number(this.value))" /></div>`;
+    }
+    return `<div class="dlg-unsup">(Eingabe ${escapeHtml(i.what || '')}${dlgPlain(i.label) ? ` „${escapeHtml(dlgPlain(i.label))}“` : ''} – kann das Dashboard nicht)</div>`;
+  }).join('');
+  const btn = (b) => {
+    const usable = b.what !== 'unsupported';
+    const extra = b.what === 'command' ? b.detail : b.what === 'url' ? '🔗 Link' : b.what === 'copy' ? '📋 kopiert Text' : b.what === 'suggest' ? `✎ ${b.detail}` : '';
+    const tip = [dlgPlain(b.tooltip), b.what === 'command' ? `Befehl: ${b.detail}` : '', b.what === 'url' ? `Link: ${b.detail}` : '',
+      b.what === 'custom' ? 'Schickt die Antwort an den Server' : '', usable ? '' : `Diese Aktion (${b.detail || '?'}) kann das Dashboard nicht`].filter(Boolean).join('\n');
+    const label = dlgPlain(b.label) ? lineHtml(b.label) : '&nbsp;';
+    return `<button type="button" class="dlg-btn${b.exit ? ' exit' : ''}" data-i="${Number(b.i)}" data-ok="${usable ? '1' : '0'}"${usable && !busy ? '' : ' disabled'}${tip ? ` title="${escapeHtml(tip)}"` : ''}><span>${label}</span>${extra ? `<span class="dlg-cmd">${escapeHtml(extra)}</span>` : ''}</button>`;
+  };
+  const grid = document.getElementById('dlgButtons');
+  const cols = Math.max(1, Math.min(4, Number(d.columns) || 1));
+  grid.style.setProperty('--cols', cols);
+  grid.style.setProperty('--cols-m', Math.min(cols, 2));
+  grid.innerHTML = (d.buttons || []).filter((b) => !b.exit).map(btn).join('');
+  document.getElementById('dlgExit').innerHTML = (d.buttons || []).filter((b) => b.exit).map(btn).join('');
+  document.getElementById('dlgHideBtn').hidden = false;
+}
+function dlgNum(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '';
+  return Number.isInteger(n) ? String(n) : String(Math.round(n * 1000) / 1000).replace('.', ',');
+}
+function dlgValues() {
+  const v = {};
+  for (const el of document.querySelectorAll('#dlgInputs [data-key]')) {
+    const k = el.dataset.key;
+    if (el.dataset.kind === 'boolean') v[k] = el.checked;
+    else if (el.dataset.kind === 'range') v[k] = Number(el.value);
+    else v[k] = el.value;
+  }
+  return v;
+}
+async function dlgClick(i) {
+  const d = invData && invData.dialog;
+  if (!d) return;
+  const key = invAccountSelect.value;
+  const r = await invPost('/dialog-action', { seq: d.seq, button: i, values: dlgValues() });
+  if (!r) return;
+  if (r.did === 'copy') {
+    try { await navigator.clipboard.writeText(r.copy || ''); showMessage('In die Zwischenablage kopiert.', false); } catch (e) { showMessage(`Zum Kopieren: ${r.copy || ''}`, false); }
+  } else if (r.did === 'suggest') {
+    // Wie im Spiel: Befehl in die Chat-Zeile legen (abschicken musst du selbst)
+    if (Array.from(chatAccountSelect.options).some((o) => o.value === key)) chatAccountSelect.value = key;
+    const input = document.getElementById('chatInput');
+    input.value = r.suggest || '';
+    input.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    input.focus();
+  } else if (r.did === 'url' && /^https?:\/\//i.test(r.url || '')) {
+    const ok = await showConfirm(`Der Knopf vom Server möchte diesen Link öffnen:\n\n${r.url}`, { title: 'Link öffnen?', okLabel: 'Öffnen' });
+    if (ok) window.open(r.url, '_blank', 'noopener,noreferrer');
+  }
+}
+async function dlgHide() {
+  const d = invData && invData.dialog;
+  if (!d) return;
+  await invPost('/dialog-close', { seq: d.seq });
+}
+document.getElementById('dlgHideBtn').addEventListener('click', dlgHide);
+document.getElementById('invDialog').addEventListener('click', (e) => {
+  const b = e.target.closest('button.dlg-btn');
+  if (!b || b.disabled) return;
+  dlgClick(Number(b.dataset.i));
 });
 
 // ---------- Position in der Bewegung: Dimension, Welt, Koordinaten, Blickrichtung ----------
@@ -3833,7 +4012,7 @@ async function loadInventory(force = false) {
     renderPosition(null);
     return;
   }
-  let delay = invData && invData.window ? 1000 : 1500;
+  let delay = invData && (invData.window || invData.dialog) ? 1000 : 1500;
   if (document.visibilityState === 'visible' && (!invBusy || force)) {
     try {
       const res = await fetch('/api/inventory/' + encodeURIComponent(key));

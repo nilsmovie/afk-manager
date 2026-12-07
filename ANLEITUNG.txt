@@ -233,6 +233,16 @@ Gut zu wissen:
    "Abbrechen". "Schließen" bzw. die Esc-Taste schließt das Fenster.
    Eigene Menü-Grafiken aus Ressourcenpaketen gehen nicht - dort sieht man
    nur die Items. Klicks stehen im Protokoll.
+ - Dialoge vom Server (Java ab Minecraft 1.21.6): Manche Server öffnen nach
+   einem Befehl ein eigenes Fenster mit Text, Eingabefeldern und Knöpfen.
+   Das Inventar-Widget zeigt es statt des Inventars (Account oben auswählen).
+   Felder ausfüllen und auf einen Knopf klicken - der macht genau das, was er
+   im Spiel machen würde (Befehl schicken, Antwort an den Server, anderer
+   Dialog). Bei Befehls-Knöpfen steht der Befehl klein darunter. Links öffnen
+   sich nie von selbst: erst nach Rückfrage. "Ausblenden" (oder Esc, wenn der
+   Server das erlaubt) blendet den Dialog nur im Dashboard aus - der Server
+   bekommt davon nichts mit. Was das Dashboard nicht kann, steht oben in Orange
+   und im Log ("[Dialog] Dialog vom Server: ..."). Klicks stehen im Protokoll.
  - Echte Item-Bilder und deutsche Namen (einmalig, im Ordner afk-manager):
       npm run bilder
    Lädt die Bilder direkt von Mojang (mit Bestätigung der Minecraft-EULA) in

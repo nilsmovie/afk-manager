@@ -1,5 +1,24 @@
 # Änderungen
 
+## Dialoge vom Server im Dashboard (Dezember 2026)
+
+Seit Minecraft 1.21.6 können Java-Server eigene Fenster schicken („Dialoge“): Titel, Text, Items,
+Eingabefelder (Text, Schalter, Auswahl, Schieberegler) und Knöpfe. mineflayer kennt die nicht –
+der AFK-Manager liest sie jetzt selbst mit und zeigt sie im Inventar-Widget an.
+
+- Knöpfe tun dasselbe wie im Spiel: Befehl schicken (auch mit den Eingaben als Vorlage), Antwort
+  an den Server (mit den Eingaben), anderen Dialog öffnen, Text kopieren, Befehl in die Chat-Zeile
+  legen. Links öffnen sich nur nach Rückfrage.
+- Danach wie im Spiel: Dialog zu, offen lassen oder auf den Server warten.
+- Das Dashboard schickt nur, welcher Knopf gedrückt wurde, und die Eingaben. Was der Knopf tut,
+  kommt aus dem Dialog vom Server; Eingaben werden gegen die Felder geprüft (Länge, Auswahl,
+  Bereich, keine Steuer- oder Farbzeichen). Befehle höchstens 256 Zeichen.
+- Auch Dialoge, die der Server beim Verbinden mitschickt und später nur per Nummer öffnet,
+  Dialog-Listen und Server-Links. Was das Dashboard nicht kann, wird markiert und geloggt.
+- „Ausblenden“ blendet nur im Dashboard aus. Gleiche Rechte wie Klicks in Fenstern; jeder Klick
+  steht im Protokoll.
+- Nur Java (Bedrock hat keine Inventar-Ansicht).
+
 ## „Anderswo eingeloggt“ auch ohne Kick-Meldung erkennen (Dezember 2026)
 
 Loggt man sich mit einem Java-Account selbst ein, kickt der Server den Bot normalerweise mit
