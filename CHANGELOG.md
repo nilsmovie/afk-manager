@@ -1,5 +1,20 @@
 # Änderungen
 
+## Passwort erzeugen beim Anlegen eines Benutzers (Dezember 2026)
+
+In der Verwaltung gibt es beim Anlegen eines Benutzers neben dem Passwortfeld den Knopf
+„Erzeugen“.
+
+- Er erzeugt ein Zufallspasswort mit 16 Zeichen ohne leicht verwechselbare Zeichen (0/O, 1/l/I),
+  zeigt es im Feld an und legt es gleich in die Zwischenablage; „Kopieren“ legt es nochmal hinein.
+- Das Passwort entsteht im Browser (`crypto.getRandomValues`, ohne Verzerrung) und geht wie ein
+  getipptes an den Server, der es wie bisher nur gehasht speichert. Am Server, im Protokoll und
+  im Log ändert sich nichts.
+- Tippt man selbst im Feld, ist es wieder ein normales, verdecktes Passwortfeld. Nach dem Anlegen
+  wird das Feld geleert und „Benutzer … angelegt“ angezeigt.
+- Ohne HTTPS (kein `navigator.clipboard`) wird über den alten Kopierweg kopiert; klappt auch das
+  nicht, ist das Passwort markiert, und ein Hinweis sagt, dass man es selbst kopieren muss.
+
 ## Dialoge vom Server im Dashboard (Dezember 2026)
 
 Seit Minecraft 1.21.6 können Java-Server eigene Fenster schicken („Dialoge“): Titel, Text, Items,

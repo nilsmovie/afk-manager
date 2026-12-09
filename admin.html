@@ -186,6 +186,16 @@
   .warn-msg:empty { display: none; }
   .error-msg:empty, .success-msg:empty { min-height: 0; margin: 0; }
 
+  /* Passwortfeld mit "Erzeugen"/"Kopieren" daneben (auf schmalen Handys rutschen die Knöpfe darunter) */
+  .pw-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .pw-row input { flex: 1 1 200px; min-width: 0; margin: 0; }
+  .pw-row button { flex: 0 0 auto; white-space: nowrap; }
+  .pw-row input.pw-shown { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 0.04em; }
+  .pw-hint { font-size: 12.5px; margin: -4px 0 10px; color: var(--text-sub); }
+  .pw-hint:empty { display: none; }
+  .pw-hint.ok { color: #52e08a; }
+  .pw-hint.warn { color: #f0b429; }
+
   /* ---------- Eigenes Meldungs-Popup (ersetzt alert()) ---------- */
   .msg-overlay {
     position: fixed;
@@ -297,8 +307,13 @@
     <div class="error-msg" id="createError"></div>
     <label class="field-label">Benutzername</label>
     <input id="newUserName" placeholder="z.B. Max" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore />
-    <label class="field-label">Passwort</label>
-    <input id="newUserPassword" type="password" placeholder="Mindestens 8 Zeichen" autocomplete="new-password" data-lpignore="true" data-1p-ignore />
+    <label class="field-label" for="newUserPassword">Passwort</label>
+    <div class="pw-row">
+      <input id="newUserPassword" type="password" placeholder="Mindestens 8 Zeichen" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore oninput="newUserPasswordTyped()" />
+      <button type="button" class="ghost" id="pwGenBtn" onclick="generateNewUserPassword()" title="Sicheres Zufallspasswort erzeugen und kopieren">🎲 Erzeugen</button>
+      <button type="button" class="ghost" id="pwCopyBtn" onclick="copyNewUserPassword()" hidden>📋 Kopieren</button>
+    </div>
+    <div class="pw-hint" id="pwGenHint"></div>
     <label class="field-label">Rolle</label>
     <select id="newUserRole">
       <option value="user">User (nur zugewiesene Accounts)</option>
@@ -309,6 +324,7 @@
       <div class="account-checklist" id="newUserAccountChecklist"></div>
     </div>
     <button onclick="createUser()">+ Benutzer anlegen</button>
+    <div class="success-msg" id="createSuccess" style="margin-top:8px;"></div>
   </div>
 
   <div class="card">
@@ -541,9 +557,91 @@ function getCheckedValues(container) {
   return Array.from(container.querySelectorAll('input[type="checkbox"]:checked')).map((el) => el.value);
 }
 
+// ---------- Passwort erzeugen (beim Anlegen eines Benutzers) ----------
+// Der Zufall kommt aus crypto.getRandomValues im Browser (geht auch ohne HTTPS); das Passwort
+// geht wie ein getipptes an den Server und wird dort nur gehasht gespeichert. Ohne Zeichen, die
+// man leicht verwechselt (0/O, 1/l/I). 16 Zeichen aus 57 = etwa 93 Bit.
+const PW_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+const PW_LENGTH = 16;
+let generatedPw = null; // zuletzt erzeugtes Passwort, solange es unverändert im Feld steht
+
+function randomPassword(len = PW_LENGTH) {
+  const limit = 256 - (256 % PW_CHARS.length); // Bytes darüber verwerfen, sonst kämen manche Zeichen öfter
+  const out = [];
+  while (out.length < len) {
+    const bytes = new Uint8Array(len * 2);
+    crypto.getRandomValues(bytes);
+    for (const b of bytes) {
+      if (b < limit && out.length < len) out.push(PW_CHARS[b % PW_CHARS.length]);
+    }
+  }
+  return out.join('');
+}
+
+function setPwHint(text, kind) {
+  const hint = document.getElementById('pwGenHint');
+  hint.className = kind ? `pw-hint ${kind}` : 'pw-hint';
+  hint.textContent = text || '';
+}
+
+// Feld wieder wie vorher: verdeckt, ohne "Kopieren"
+function resetNewUserPassword(clearValue) {
+  const el = document.getElementById('newUserPassword');
+  if (clearValue) el.value = '';
+  el.type = 'password';
+  el.classList.remove('pw-shown');
+  generatedPw = null;
+  document.getElementById('pwCopyBtn').hidden = true;
+  setPwHint('');
+}
+
+async function generateNewUserPassword() {
+  const el = document.getElementById('newUserPassword');
+  generatedPw = randomPassword();
+  el.value = generatedPw;
+  el.type = 'text'; // sichtbar, damit man es ablesen und kopieren kann
+  el.classList.add('pw-shown');
+  document.getElementById('pwCopyBtn').hidden = false;
+  document.getElementById('createSuccess').textContent = '';
+  await copyNewUserPassword();
+}
+
+// Tippt man selbst etwas, ist es kein erzeugtes Passwort mehr - dann wieder verdeckt
+function newUserPasswordTyped() {
+  const el = document.getElementById('newUserPassword');
+  if (generatedPw !== null && el.value !== generatedPw) resetNewUserPassword(false);
+}
+
+async function copyNewUserPassword() {
+  const el = document.getElementById('newUserPassword');
+  const pw = el.value;
+  if (!pw) return;
+  let ok = false;
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(pw);
+      ok = true;
+    }
+  } catch (e) { ok = false; }
+  if (!ok && el.type === 'text') {
+    // Ohne HTTPS (z.B. im Heimnetz über die IP) gibt es navigator.clipboard nicht - alter Weg
+    el.focus();
+    el.setSelectionRange(0, pw.length);
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+  }
+  if (ok) {
+    setPwHint('✓ In die Zwischenablage kopiert. Gib es dem neuen Benutzer bzw. speichere es – nach dem Anlegen wird es nicht mehr angezeigt.', 'ok');
+  } else {
+    el.focus();
+    el.setSelectionRange(0, pw.length);
+    setPwHint('Automatisches Kopieren ging hier nicht. Das Passwort ist markiert – kopiere es selbst (Strg+C bzw. gedrückt halten → Kopieren).', 'warn');
+  }
+}
+
 async function createUser() {
   const errorEl = document.getElementById('createError');
   errorEl.textContent = '';
+  document.getElementById('createSuccess').textContent = '';
   const username = document.getElementById('newUserName').value.trim();
   const password = document.getElementById('newUserPassword').value;
   const role = document.getElementById('newUserRole').value;
@@ -566,7 +664,8 @@ async function createUser() {
   }
 
   document.getElementById('newUserName').value = '';
-  document.getElementById('newUserPassword').value = '';
+  resetNewUserPassword(true);
+  document.getElementById('createSuccess').textContent = `Benutzer „${data.username || username}“ angelegt.`;
   document.getElementById('newUserRole').value = 'user';
   renderChecklist(document.getElementById('newUserAccountChecklist'), []);
   await loadUsers();
