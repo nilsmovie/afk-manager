@@ -17,6 +17,7 @@ const { monitorEventLoopDelay, performance } = require('perf_hooks');
 const cpuProfil = require('./cpu-profil');
 const javaEntlastung = require('./java-entlastung');
 const dialoge = require('./dialoge');
+const { createStatusMessage } = require('./discord-status');
 
 // bedrock-protocol: optional, nur geladen wenn verfuegbar.
 // Wird mit "npm install" automatisch mitinstalliert.
@@ -196,6 +197,13 @@ const DISCORD_CHANNEL_ID = process.env.DISCORD_CHANNEL_ID || '';
 const DISCORD_COMMAND_PREFIX = process.env.DISCORD_COMMAND_PREFIX || '!mc';
 const DISCORD_SUMMARY_HOUR = parseInt(process.env.DISCORD_SUMMARY_HOUR || '23', 10);
 const DISCORD_SUMMARY_MINUTE = parseInt(process.env.DISCORD_SUMMARY_MINUTE || '55', 10);
+// Account-Übersicht, die immer ganz unten im Bot-Kanal steht und sich selbst aktualisiert
+// (DISCORD_STATUS_MESSAGE=0: aus, dann antwortet !list wieder mit einer eigenen Übersicht).
+// DISCORD_STATUS_CHANNEL_ID: optional ein anderer Kanal dafür.
+const DISCORD_STATUS_MESSAGE = process.env.DISCORD_STATUS_MESSAGE !== '0';
+const DISCORD_STATUS_CHANNEL_ID = String(process.env.DISCORD_STATUS_CHANNEL_ID || '').trim();
+const DISCORD_STATUS_FILE = path.join(__dirname, 'discord-status.json');
+let discordStatus = null; // die Status-Nachricht (discord-status.js), sobald der Bot verbunden ist
 const DISCORD_ALLOWED_ROLE_IDS = (process.env.DISCORD_ALLOWED_ROLE_IDS || '')
   .split(',')
   .map((s) => s.trim())
@@ -2454,6 +2462,42 @@ function sendDiscordEmbed(embed) {
   return discordSend('notify', { embeds: [{ ...embed, timestamp: new Date().toISOString() }] });
 }
 
+// Account-Übersicht (Status-Nachricht im Discord bzw. Antwort auf !list)
+function accountOverviewEmbed({ live = false } = {}) {
+  const statusOf = (k) => (bots[k] ? bots[k].status : 'gestoppt');
+  const emojiOf = (st) => (st === 'online' ? '🟢' : st === 'gestoppt' ? '⚪' : '🟡');
+  const lines = [];
+  accounts.forEach((acc) => {
+    const status = statusOf(acc.username);
+    const primaryTag = acc.username === getPrimaryUsername() ? ' *(Chat-Quelle)*' : '';
+    lines.push(`${emojiOf(status)} **${acc.username}**${primaryTag} — ${status}`);
+    connKeysOfAccount(acc.username).slice(1).forEach((k) => {
+      const st = statusOf(k);
+      const sv = serverOf(k);
+      lines.push(`　↳ ${emojiOf(st)} ${sv ? sv.name : connServerId(k)} — ${st}`);
+    });
+  });
+  const keys = allConnKeys();
+  const onlineCount = keys.filter((k) => statusOf(k) === 'online').length;
+  let description = lines.join('\n') || 'Keine Accounts vorhanden.';
+  if (description.length > 4000) description = description.slice(0, 3990) + '\n…';
+  const embed = {
+    title: `📋 Account-Übersicht (${onlineCount}/${keys.length} online)`,
+    description,
+    color: DISCORD_COLOR_INFO,
+  };
+  if (live) embed.footer = { text: 'Aktualisiert sich von selbst' };
+  return embed;
+}
+
+// Status-Nachricht beim Beenden: niemand soll einem veralteten "online" glauben
+const STATUS_OFF_EMBED = {
+  title: '⏸️ AFK-Manager ist aus',
+  description: 'Der AFK-Manager wurde beendet (z.B. für ein Update oder einen Neustart). Welche Accounts online sind, ist gerade unbekannt. Sobald er wieder läuft, steht hier die aktuelle Übersicht.',
+  color: DISCORD_COLOR_WARN,
+  footer: { text: 'Beendet' },
+};
+
 function startButtonRow(username) {
   return new ActionRowBuilder().addComponents(
     new ButtonBuilder()
@@ -3153,6 +3197,7 @@ function broadcastAccountList() {
   io.emit('chat-status', { primary: getPrimaryUsername(), active: isPrimaryRunning(), servers: chatStatusAll() });
 
   checkAllOnlineMessages();
+  if (discordStatus) discordStatus.changed();
 }
 
 // ---------- Chat-Farben ----------
@@ -5772,6 +5817,17 @@ if (DISCORD_BOT_TOKEN && DISCORD_CHANNEL_ID) {
     discordReady = true;
     flushDiscordPending();
     discordReadyWaiters.splice(0).forEach((fn) => fn());
+    if (DISCORD_STATUS_MESSAGE && !instanceIdle && !discordStatus) {
+      discordStatus = createStatusMessage({
+        client: discordClient,
+        channelId: DISCORD_STATUS_CHANNEL_ID || DISCORD_CHANNEL_ID,
+        file: DISCORD_STATUS_FILE,
+        build: () => ({ embeds: [accountOverviewEmbed({ live: true })] }),
+        isTemporary: discordTemporaryError,
+        isIdle: () => instanceIdle,
+      });
+      discordStatus.start();
+    }
   });
   // Kommt der Bot nicht rechtzeitig online, gehen die aufgehobenen Meldungen per Webhook raus
   setTimeout(() => {
@@ -5862,6 +5918,13 @@ if (DISCORD_BOT_TOKEN && DISCORD_CHANNEL_ID) {
   const accountsHint = () => `Bekannte Accounts: ${accounts.map((a) => a.username).join(', ') || '(keine)'}` +
     (servers.length > 1 ? `\nWeitere Server: ${servers.filter((sv) => !sv.isDefault).map((sv) => `\`@${sv.id}\``).join(', ')} (z.B. \`Name@${servers[1].id}\`, \`Name@alle\`)` +
       (defaultServer.tag ? ` - Standardserver: \`Name\` oder \`Name@${defaultServer.tag}\`` : '') : '');
+
+  // Status-Nachricht: jede neue Nachricht im Kanal (auch von Bots) schiebt sie nach unten
+  discordClient.on('messageCreate', (message) => { if (discordStatus) discordStatus.activity(message); });
+  discordClient.on('messageDelete', (message) => { if (discordStatus && message) discordStatus.deleted(message.id); });
+  discordClient.on('messageDeleteBulk', (messages) => {
+    if (discordStatus && messages && typeof messages.keys === 'function') for (const id of messages.keys()) discordStatus.deleted(id);
+  });
 
   discordClient.on('messageCreate', async (message) => {
     if (message.author.bot) return;
@@ -6007,35 +6070,14 @@ if (DISCORD_BOT_TOKEN && DISCORD_CHANNEL_ID) {
     }
 
     // ---------- !list / !status: Uebersicht aller Accounts ----------
+    // Im Kanal der Status-Nachricht: holt sie sofort nach unten. Sonst (Status-Nachricht aus,
+    // anderer Kanal einer Erweiterung): Antwort mit der Uebersicht wie frueher.
     if (/^!(list|status)$/i.test(content)) {
-      if (accounts.length === 0) {
-        message.reply('Keine Accounts vorhanden.').catch(() => {});
+      if (discordStatus && message.channelId === (DISCORD_STATUS_CHANNEL_ID || DISCORD_CHANNEL_ID)) {
+        discordStatus.bump();
         return;
       }
-      const statusOf = (k) => (bots[k] ? bots[k].status : 'gestoppt');
-      const emojiOf = (st) => (st === 'online' ? '🟢' : st === 'gestoppt' ? '⚪' : '🟡');
-      const lines = [];
-      accounts.forEach((acc) => {
-        const status = statusOf(acc.username);
-        const primaryTag = acc.username === getPrimaryUsername() ? ' *(Chat-Quelle)*' : '';
-        lines.push(`${emojiOf(status)} **${acc.username}**${primaryTag} — ${status}`);
-        connKeysOfAccount(acc.username).slice(1).forEach((k) => {
-          const st = statusOf(k);
-          const sv = serverOf(k);
-          lines.push(`　↳ ${emojiOf(st)} ${sv ? sv.name : connServerId(k)} — ${st}`);
-        });
-      });
-      const keys = allConnKeys();
-      const onlineCount = keys.filter((k) => statusOf(k) === 'online').length;
-      let description = lines.join('\n');
-      if (description.length > 4000) description = description.slice(0, 3990) + '\n…';
-      message.reply({
-        embeds: [{
-          title: `📋 Account-Übersicht (${onlineCount}/${keys.length} online)`,
-          description,
-          color: DISCORD_COLOR_INFO,
-        }],
-      }).catch(() => {});
+      message.reply({ embeds: [accountOverviewEmbed()] }).catch(() => {});
       return;
     }
 
@@ -6402,8 +6444,10 @@ setInterval(() => {
   }
 }, 60 * 1000).unref();
 ['SIGINT', 'SIGTERM'].forEach((sig) => {
-  process.on(sig, () => {
+  process.on(sig, async () => {
     console.log(`[Diagnose] ${sig} empfangen - Server wird normal beendet`);
+    // Status-Nachricht im Discord als "aus" markieren (wartet hoechstens 3 Sekunden)
+    if (discordStatus) await discordStatus.shutdown(STATUS_OFF_EMBED, 3000).catch(() => {});
     process.exit(0);
   });
 });

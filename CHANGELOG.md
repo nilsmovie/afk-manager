@@ -1,5 +1,29 @@
 # Änderungen
 
+## Account-Übersicht immer unten im Discord-Kanal (Dezember 2026)
+
+Statt `!list` mit einer neuen Antwort steht im Bot-Kanal jetzt dauerhaft eine Account-Übersicht
+ganz unten (neues Modul `discord-status.js`).
+
+- Statuswechsel (online, offline, verbindet ...) bearbeiten die Nachricht, höchstens alle 5 s;
+  mehrere Änderungen fallen zu einer Bearbeitung zusammen. Unten steht die Uhrzeit der letzten
+  Änderung.
+- Jede andere Nachricht im Kanal (Menschen, andere Bots, Webhooks, eigene Meldungen) schiebt sie
+  nach 10 s Ruhe wieder nach unten: neu schicken, dann die alte löschen. Bei Dauer-Geschreibsel
+  spätestens nach 60 s. Die eigene neue Nachricht löst nichts aus (kein Hin und Her).
+- `!list`/`!status` holen sie sofort nach unten; eine eigene Antwort gibt es nicht mehr.
+- Von Hand gelöscht → kommt nach kurzer Zeit wieder. Discord kurz weg → später nochmal; keine
+  Rechte im Kanal → ein Hinweis im Log, neuer Versuch nach 10 Minuten oder per `!list`.
+- Die Nachrichten-ID steht in `discord-status.json` (nicht im Repo): nach einem Neustart wird die
+  alte gelöscht statt liegen zu bleiben. Beim Beenden (SIGTERM/SIGINT) wird sie als „AFK-Manager
+  ist aus“ markiert (der Prozess wartet darauf höchstens 3 s).
+- Abschalten mit `DISCORD_STATUS_MESSAGE=0` (dann wieder das alte `!list`), anderer Kanal mit
+  `DISCORD_STATUS_CHANNEL_ID`.
+- Tests: Discord-Attrappe kann jetzt löschen und per ID bearbeiten, und die eigenen Nachrichten
+  kommen wie bei echtem Discord als `messageCreate` an; neues Szenario 52 (3 Phasen inkl.
+  Neustart und Beenden). In den alten Szenarien ist die Übersicht aus
+  (`TEST_STATUS_NACHRICHT=1` schaltet sie dort ein).
+
 ## Passwort erzeugen beim Anlegen eines Benutzers (Dezember 2026)
 
 In der Verwaltung gibt es beim Anlegen eines Benutzers neben dem Passwortfeld den Knopf

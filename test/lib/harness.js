@@ -95,6 +95,10 @@ Object.assign(process.env, {
   DISCORD_CHAT_CHANNEL_ID: 'CHAT',
   DISCORD_WEBHOOK_URL: '',
   DISCORD_CHAT_WEBHOOK_URL: '',
+  // Status-Nachricht (immer unten im Bot-Kanal): in den alten Szenarien aus, damit sie dort keine
+  // zusaetzlichen Nachrichten zaehlen; Szenario 52 schaltet sie ein. TEST_STATUS_NACHRICHT=1
+  // schaltet sie fuer alle ein (zum Pruefen, dass sie nichts anderes stoert).
+  DISCORD_STATUS_MESSAGE: process.env.TEST_STATUS_NACHRICHT === '1' ? '1' : '0',
   ...(szenario.env || {}),
 })
 for (const [k, v] of Object.entries(szenario.env || {})) if (v === null) delete process.env[k]
@@ -408,10 +412,12 @@ const speichereStore = (d) => fs.writeFileSync(STORE, JSON.stringify(d, null, 2)
 const flach = (c) => (c && typeof c.toJSON === 'function' ? c.toJSON() : c)
 const flachPayload = (p) => JSON.parse(JSON.stringify({ ...p, components: (p.components || []).map(flach), embeds: (p.embeds || []).map(flach) }))
 let fakeDiscord = null
+let fremdZaehler = 0 // IDs fuer Nachrichten, die nicht vom Bot kommen
+const unbekannt = () => Object.assign(new Error('Unknown Message'), { code: 10008 })
 function nachricht (id) {
   const d = ladeStore()
   const m = d.msgs[id]
-  if (!m) { const e = new Error('Unknown Message'); e.code = 10008; throw e }
+  if (!m || m.geloescht) throw unbekannt()
   return {
     id,
     channelId: m.channelId,
@@ -420,6 +426,7 @@ function nachricht (id) {
     components: m.components,
     edit: async (p) => {
       const d2 = ladeStore()
+      if (!d2.msgs[id] || d2.msgs[id].geloescht) throw unbekannt()
       const neu = flachPayload(p)
       Object.assign(d2.msgs[id], { content: neu.content ?? d2.msgs[id].content, embeds: neu.embeds.length ? neu.embeds : (p.embeds ? [] : d2.msgs[id].embeds), components: neu.components })
       d2.msgs[id].edits = (d2.msgs[id].edits || 0) + 1
@@ -450,9 +457,21 @@ class FakeDiscordClient extends EventEmitter {
             const id = 'm' + d.next++
             d.msgs[id] = { channelId: cid, ...flachPayload(p), at: Date.now() }
             speichereStore(d)
-            return nachricht(id)
+            const m = nachricht(id)
+            // wie bei echtem Discord: auch die eigenen Nachrichten kommen als messageCreate an
+            setImmediate(() => this.emit('messageCreate', { id, channelId: cid, author: { bot: true, id: 'bot', username: 'AFK' }, content: m.content || '', embeds: m.embeds || [] }))
+            return m
           },
-          messages: { fetch: async (mid) => nachricht(mid) },
+          messages: {
+            fetch: async (mid) => nachricht(mid),
+            edit: async (mid, p) => { const m = nachricht(mid); await m.edit(p); return m },
+            delete: async (mid) => {
+              const d = ladeStore()
+              if (!d.msgs[mid] || d.msgs[mid].geloescht) throw unbekannt()
+              d.msgs[mid].geloescht = Date.now()
+              speichereStore(d)
+            },
+          },
         }
       },
     }
@@ -524,12 +543,28 @@ const t = {
   bedrockAlle: (gamertag) => bedrockClients.filter((c) => c.username === gamertag),
   // ---- Discord ----
   discord: {
-    nachrichten: (kanal) => Object.entries(ladeStore().msgs).map(([id, m]) => ({ id, ...m })).filter((m) => !kanal || m.channelId === kanal),
+    nachrichten: (kanal) => Object.entries(ladeStore().msgs).map(([id, m]) => ({ id, ...m })).filter((m) => !m.geloescht && (!kanal || m.channelId === kanal)),
+    // vom Bot geloeschte (oder mit loeschen() entfernte) Nachrichten
+    geloescht: (kanal) => Object.entries(ladeStore().msgs).map(([id, m]) => ({ id, ...m })).filter((m) => m.geloescht && (!kanal || m.channelId === kanal)),
+    // jemand loescht eine Nachricht von Hand
+    loeschen (id) {
+      const d = ladeStore()
+      if (!d.msgs[id]) return false
+      d.msgs[id].geloescht = Date.now()
+      speichereStore(d)
+      fakeDiscord.emit('messageDelete', { id, channelId: d.msgs[id].channelId })
+      return true
+    },
+    // Nachricht eines anderen Bots/Webhooks im Kanal
+    fremdbot (text, { kanal = 'BEFEHLE' } = {}) {
+      fakeDiscord.emit('messageCreate', { id: 'b' + (++fremdZaehler), author: { bot: true, id: 'anderer-bot', username: 'Anderer' }, channelId: kanal, channel: { id: kanal, name: kanal }, content: text })
+    },
     text: (m) => [m.content || '', ...(m.embeds || []).map((e) => `${e.title || ''} ${e.description || ''}`)].join(' '),
     befehl (content, { rollen = true, autor = 'tester', kanal = 'BEFEHLE' } = {}) {
       const antworten = []
       const reaktionen = []
       fakeDiscord.emit('messageCreate', {
+        id: 'u' + (++fremdZaehler),
         author: { bot: false, id: 'u-' + autor, username: autor },
         member: { roles: { cache: { some: () => rollen } } },
         channelId: kanal,

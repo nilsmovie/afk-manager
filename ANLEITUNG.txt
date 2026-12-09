@@ -434,7 +434,7 @@ b) Bot (für Befehle und Buttons):
       !mc Account Text          Text oder /Befehl über den Account senden
       !start Account | all      Account (oder alle, auf allen Servern) starten
       !stop Account | all       Account (oder alle, auf allen Servern) stoppen
-      !list                     Status aller Accounts (weitere Server eingerückt)
+      !list (oder !status)      holt die Status-Übersicht sofort nach unten
       !primary Account          Chat-Quelle festlegen
       !rename Alt Neu           Account umbenennen
       !add Name                 Account hinzufügen
@@ -452,6 +452,29 @@ b) Bot (für Befehle und Buttons):
    bis er wieder da ist.
    In Klammern steht immer der Server - auch beim Standardserver (dessen Namen
    stellst du in der Verwaltung ein; sonst DASHBOARD_TITLE bzw. die Adresse).
+
+   Status-Übersicht: Im Bot-Kanal steht immer ganz unten eine Nachricht
+   "Account-Übersicht (x/y online)" mit allen Accounts (weitere Server
+   eingerückt, die Chat-Quelle markiert, unten die Uhrzeit der letzten
+   Änderung).
+   - Geht ein Account online, offline oder verbindet neu, wird diese
+     Nachricht einfach bearbeitet (höchstens alle 5 Sekunden, viele
+     Änderungen auf einmal werden zusammengefasst).
+   - Schreibt jemand anderes in den Kanal (auch andere Bots oder die eigenen
+     Meldungen), schickt der Bot die Übersicht nach 10 Sekunden Ruhe neu und
+     löscht die alte - so steht sie wieder unten, ohne den Kanal zu füllen.
+     Wird ununterbrochen geschrieben, kommt sie spätestens nach einer Minute
+     nach unten. Mit !list holst du sie sofort.
+   - Löscht jemand die Übersicht, kommt sie nach kurzer Zeit wieder.
+   - Beim Beenden des Managers (Update, Neustart) steht drin "AFK-Manager ist
+     aus"; beim nächsten Start wird sie durch eine neue ersetzt. Welche
+     Nachricht das ist, merkt sich der Manager in discord-status.json.
+   - Abschalten: DISCORD_STATUS_MESSAGE=0 in der .env (dann antwortet !list
+     wieder mit einer eigenen Übersicht). In einen anderen Kanal:
+     DISCORD_STATUS_CHANNEL_ID=<Kanal-ID>.
+   - Darf der Bot im Kanal nicht schreiben, steht im Log einmal ein Hinweis
+     "Discord-Status: ... geht nicht"; er versucht es nach 10 Minuten erneut
+     (oder sofort, wenn jemand !list schreibt).
 
    Nach dem Start des Managers kommt stattdessen EINE Meldung "AFK-Manager
    gestartet", die sich selbst aktualisiert: pro Server, wie viele Accounts
