@@ -369,6 +369,16 @@ Oben rechts im Dashboard gibt es für Owner und Admins den Button "Verwaltung".
 So kannst du Freunden Zugriff auf einzelne Accounts geben, ohne dass sie alles
 sehen.
 
+Passwort beim Anlegen: Du kannst selbst eins eintippen oder auf "Erzeugen"
+drücken. Dann steht ein zufälliges Passwort (16 Zeichen, ohne leicht
+verwechselbare wie 0/O oder 1/l) sichtbar im Feld und ist schon in der
+Zwischenablage. Gib es dem neuen Benutzer bzw. speichere es, bevor du auf
+"+ Benutzer anlegen" drückst - danach wird es nicht mehr angezeigt (vergessen?
+Unter "Bearbeiten" ein neues setzen). Mit "Kopieren" legst du es nochmal in
+die Zwischenablage. Rufst du die Verwaltung ohne HTTPS auf (z.B. über die IP im
+Heimnetz), klappt das Kopieren nicht in jedem Browser - dann ist das Passwort
+markiert und du kopierst es selbst.
+
 
 ------------------------------------------------------------------------------
  7. DISCORD (OPTIONAL)
