@@ -17,9 +17,10 @@ Gebaut für **clashsmp.de**, läuft aber mit jedem Minecraft-Server (Adresse in 
 - **Mehrere Server (optional)**: ein Account kann zusätzlich auf weiteren Servern online sein –
   mit eigenem Status, Auto-Chat, Chat und Statistik pro Server, aber nur einem Microsoft-Login
 - **Benutzer mit Rollen**: Owner, Admin, User (User sehen nur die ihnen zugewiesenen Accounts)
-- **Discord-Bot**: `!start`, `!stop`, `!add`, `!list`, `!mc Account Nachricht` (weitere Server:
+- **Discord-Bot**: `!start`, `!stop`, `!add`, `!mc Account Nachricht` (weitere Server:
   `Account@server`), Login-Codes als Link, Meldungen bei Kick/„anderswo eingeloggt“,
-  Tageszusammenfassung
+  Tageszusammenfassung; eine Account-Übersicht, die immer unten im Bot-Kanal steht und sich
+  selbst aktualisiert (`!list` holt sie sofort nach unten)
 - **Protokoll** (nur Owner): wer hat wann was gemacht – Webseite mit IP und Gerät, Discord mit
   Name und ID; aktive Anmeldungen ansehen und abmelden
 

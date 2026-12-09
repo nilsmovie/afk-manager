@@ -18,6 +18,7 @@ servers.backup.json
 verbindungen.json
 verbindungen.backup.json
 statistik.json
+discord-status.json
 item-icons/
 *.json.tmp
 
