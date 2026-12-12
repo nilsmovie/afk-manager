@@ -1,5 +1,27 @@
 # Änderungen
 
+## Java: hängt nicht mehr auf „verbinde…“ (Dezember 2026)
+
+Anlass: Nach dem ClashSMP-Neustart am 12.12. stand ein Java-Account drei Stunden auf „verbinde…“.
+Microsoft hatte beim Anmelden „429 Too Many Requests“ geantwortet; danach kam nichts mehr.
+
+- **Anmeldung scheitert ohne Verbindung:** minecraft-protocol baut nach einem Fehler bei der
+  Microsoft-/Mojang-Anmeldung gar keine Verbindung auf und meldet nie ein `end`. Kommt ein Fehler,
+  solange es noch keinen Socket gibt (und kein Login-Code offen ist), beendet der Manager den
+  Versuch nach 2 s selbst; danach greift der normale Ablauf (in der Warteschlange: neuer Versuch
+  nach 60 s).
+- **Warteschlange:** Die 60-s-Wiederholung eines gescheiterten Accounts startete direkt, auch wenn
+  gerade ein anderer Account verband – und schaltete dabei dessen 45-s-Sicherheitsnetz ab. Hing
+  dessen Versuch, blieb er für immer hängen (genau das passierte am 12.12.: CrimsonXDusts
+  Wiederholung 20 s nach ClashTubs 429). Jetzt reiht sich die Wiederholung in die Warteschlange
+  ein. Nebenbei verbinden so auch nicht mehr zwei Accounts gleichzeitig („Connection throttled“).
+- **Sicherheitsnetz pro Java-Account:** Kommt nach 3 Minuten kein Login, wird der Versuch
+  abgebrochen und neu gestartet. Die Zeit mit offenem Login-Code zählt nicht; das deckt auch die
+  Zeit nach einer Code-Eingabe ab, für die es bisher kein Netz gab. Einstellbar mit
+  `MC_JAVA_CONNECT_TIMEOUT_MIN`.
+- Tests: Java-Attrappe kann `anmeldungScheitert()` (Fehler ohne Socket) und `haengt()`; neues
+  Szenario 53 (scheitert auf dem alten Stand an allen drei Stellen).
+
 ## Account-Übersicht immer unten im Discord-Kanal (Dezember 2026)
 
 Statt `!list` mit einer neuen Antwort steht im Bot-Kanal jetzt dauerhaft eine Account-Übersicht

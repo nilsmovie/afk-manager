@@ -187,6 +187,19 @@ Gut zu wissen:
    bisher nach 10 Sekunden neu. Abschalten: MC_ELSEWHERE_TABLIST=0 in der .env.
    (Bedrock braucht das nicht: Dort kommt man gar nicht auf den Server, solange
    der Bot noch drin ist - also den Account vorher stoppen.)
+ - Ein Java-Account bleibt nicht mehr ewig auf "verbinde..." hängen:
+   * Scheitert die Anmeldung bei Microsoft, bevor überhaupt eine Verbindung
+     zum Server besteht (z.B. "429 Too Many Requests", wenn sich nach einem
+     Server-Neustart viele Accounts kurz hintereinander anmelden), beendet der
+     Manager den Versuch selbst ("Anmeldung gescheitert ...") und versucht es
+     nach 60 Sekunden erneut.
+   * Kommt nach 3 Minuten immer noch kein Login, wird der Versuch abgebrochen
+     und neu gestartet ("nach 3 Minuten immer noch kein Login"). Solange ein
+     Login-Code offen ist, zählt die Zeit nicht. Ändern:
+     MC_JAVA_CONNECT_TIMEOUT_MIN=3 in der .env.
+   * Wartet ein gescheiterter Account seine 60 Sekunden ab, während schon der
+     nächste verbindet, drängelt er sich nicht mehr dazwischen ("erneuter
+     Versuch wartet in der Warteschlange"), sondern kommt danach dran.
  - Beim Programmstart werden alle Accounts automatisch gestartet - außer denen,
    die vorher gestoppt waren (Stop im Dashboard, !stop, "Alle stoppen",
    "anderswo eingeloggt" oder neu angelegt und noch nie gestartet). Die bleiben
