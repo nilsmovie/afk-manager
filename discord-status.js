@@ -4,7 +4,8 @@
 //   höchstens alle paar Sekunden, damit viele Wechsel auf einmal (z.B. beim Start) zu einer
 //   Bearbeitung zusammenfallen.
 // - Sind seit der Übersicht `every` andere Nachrichten in den Kanal gekommen (von Menschen, Bots,
-//   Webhooks oder unseren eigenen Meldungen), wird sie nach kurzer Ruhe neu geschickt und die alte
+//   Webhooks oder unseren eigenen Meldungen; die Antwort unseres Bots auf einen Befehl zählt nicht
+//   extra), wird sie nach kurzer Ruhe neu geschickt und die alte
 //   gelöscht. Wird ununterbrochen geschrieben, kommt sie spätestens nach maxWaitMs nach unten.
 //   Sie geht "stumm" raus (ohne Push-Benachrichtigung) - Bearbeitungen benachrichtigen ohnehin nicht.
 // - Die ID der Nachricht steht in einer kleinen Datei, damit nach einem Neustart die alte
@@ -244,12 +245,21 @@ function createStatusMessage(opts) {
     st.repostTimer.unref?.();
   }
 
+  const REPLY_TYPE = 19; // MessageType.Reply
+  function isOwnReply(message) {
+    const me = client && client.user && client.user.id;
+    if (!me || !message.author || message.author.id !== me) return false;
+    return !!((message.reference && message.reference.messageId) || message.type === REPLY_TYPE);
+  }
+
   // Jede neue Nachricht im Kanal (auch von Bots und uns selbst)
   function activity(message) {
     if (!message || message.channelId !== channelId) return;
     st.lastSeen = message.id;
     if (!st.started || st.stopped) return;
     if (message.id && message.id === st.id) return; // das ist sie selbst
+    // Antworten unseres Bots auf einen Befehl zählen nicht extra: Befehl + Antwort = eine Nachricht
+    if (isOwnReply(message)) return;
     st.since++;
     if (st.since >= Math.max(1, every)) scheduleRepost();
   }

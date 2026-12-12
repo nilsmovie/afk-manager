@@ -102,6 +102,21 @@ module.exports = {
       await schreibe(2)
       t.chk('... 2 weitere (zusammen 5): neu unten', await neuUnten(vorher.id, 20000))
 
+      // ---- Befehl + Antwort des Bots zählen zusammen als eine Nachricht ----
+      await ruhig()
+      vorher = aktuell()
+      t.discord.befehl('eine Nachricht')
+      await t.warte(1000)
+      const c1 = t.discord.befehl('!mc')
+      await t.warte(1000)
+      const c2 = t.discord.befehl('!mc')
+      await t.warte(1000)
+      t.chk('Befehle wurden beantwortet', c1.antworten.length === 1 && c2.antworten.length === 1, [c1.antworten, c2.antworten])
+      await t.warte(20000)
+      t.chk('1 Nachricht + 2 Befehle (mit Antworten): bleibt', aktuell().id === vorher.id)
+      await schreibe(2)
+      t.chk('... 2 weitere (zusammen 5): neu unten', await neuUnten(vorher.id, 20000))
+
       // ---- 5 Nachrichten kurz hintereinander: nur einmal neu ----
       await ruhig()
       vorher = aktuell()

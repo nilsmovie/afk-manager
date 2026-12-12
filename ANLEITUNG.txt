@@ -474,7 +474,8 @@ b) Bot (für Befehle und Buttons):
      Nachricht einfach bearbeitet (höchstens alle 5 Sekunden, viele
      Änderungen auf einmal werden zusammengefasst).
    - Sind seit der Übersicht 5 andere Nachrichten in den Kanal gekommen (auch
-     von anderen Bots oder die eigenen Meldungen), schickt der Bot sie nach 10
+     von anderen Bots oder die eigenen Meldungen; ein Befehl und die Antwort
+     des Bots darauf zählen zusammen als eine), schickt der Bot sie nach 10
      Sekunden Ruhe neu und löscht die alte - so bleibt sie in der Nähe, ohne
      den Kanal zu füllen. Sie kommt "stumm", also ohne Push-Benachrichtigung.
      Wird ununterbrochen geschrieben, kommt sie spätestens eine Minute nach
