@@ -203,6 +203,8 @@ const DISCORD_SUMMARY_MINUTE = parseInt(process.env.DISCORD_SUMMARY_MINUTE || '5
 const DISCORD_STATUS_MESSAGE = process.env.DISCORD_STATUS_MESSAGE !== '0';
 const DISCORD_STATUS_CHANNEL_ID = String(process.env.DISCORD_STATUS_CHANNEL_ID || '').trim();
 const DISCORD_STATUS_FILE = path.join(__dirname, 'discord-status.json');
+// Erst nach so vielen anderen Nachrichten im Kanal kommt die Uebersicht wieder nach unten (Standard 5)
+const DISCORD_STATUS_EVERY = Math.max(1, parseInt(process.env.DISCORD_STATUS_EVERY, 10) || 5);
 let discordStatus = null; // die Status-Nachricht (discord-status.js), sobald der Bot verbunden ist
 const DISCORD_ALLOWED_ROLE_IDS = (process.env.DISCORD_ALLOWED_ROLE_IDS || '')
   .split(',')
@@ -5874,6 +5876,7 @@ if (DISCORD_BOT_TOKEN && DISCORD_CHANNEL_ID) {
         channelId: DISCORD_STATUS_CHANNEL_ID || DISCORD_CHANNEL_ID,
         file: DISCORD_STATUS_FILE,
         build: () => ({ embeds: [accountOverviewEmbed({ live: true })] }),
+        every: DISCORD_STATUS_EVERY,
         isTemporary: discordTemporaryError,
         isIdle: () => instanceIdle,
       });

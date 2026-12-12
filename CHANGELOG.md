@@ -1,5 +1,14 @@
 # Änderungen
 
+## Status-Übersicht: erst nach 5 Nachrichten neu, und stumm (Dezember 2026)
+
+- Die Account-Übersicht im Bot-Kanal kommt nicht mehr nach jeder anderen Nachricht neu, sondern
+  erst nach 5 (`DISCORD_STATUS_EVERY`, 1 = wie vorher). Danach wie bisher 10 s Ruhe abwarten bzw.
+  spätestens 60 s. `!list` und eine von Hand gelöschte Übersicht holen sie weiter sofort zurück.
+- Sie wird „stumm“ geschickt (`SuppressNotifications`), damit nicht zu jeder Meldung eine zweite
+  Benachrichtigung kommt. Beim Bearbeiten lässt Discord dieses Kennzeichen nicht zu; das ist auch
+  nicht nötig, weil Bearbeitungen nicht benachrichtigen.
+
 ## Java: hängt nicht mehr auf „verbinde…“ (Dezember 2026)
 
 Anlass: Nach dem ClashSMP-Neustart am 12.12. stand ein Java-Account drei Stunden auf „verbinde…“.

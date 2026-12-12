@@ -1,6 +1,6 @@
 // Status-Nachricht im Discord: eine Account-Übersicht, die immer ganz unten im Bot-Kanal steht.
 // Phase 1: erscheint beim Start, wird bei Statuswechseln bearbeitet (nicht neu geschickt), kommt
-//          nach einer anderen Nachricht nach kurzer Ruhe neu (alte wird gelöscht), bei Dauer-
+//          nach 5 anderen Nachrichten und kurzer Ruhe stumm neu (alte wird gelöscht), bei Dauer-
 //          Geschreibsel spätestens nach 60 s; kein Hin-und-her mit den eigenen Nachrichten;
 //          !list holt sie sofort; von Hand gelöscht -> kommt wieder; Discord-Störung und fehlende
 //          Rechte; Bearbeitungen werden gebündelt. Die Meldungen gehen hier in denselben Kanal.
@@ -68,13 +68,23 @@ module.exports = {
       t.chk('... immer noch dieselbe Nachricht', aktuell().id === vorher.id, aktuell().id)
       t.chk('Kanal ruhig', await ruhig())
 
-      // ---- Jemand schreibt -> nach kurzer Ruhe neu unten, alte gelöscht ----
+      // ---- Erst nach 5 anderen Nachrichten (+ kurzer Ruhe) neu unten, alte gelöscht ----
+      // (Die Start-Meldungen im Kanal zählen schon mit - mit !list frisch anfangen)
       vorher = aktuell()
-      t.discord.befehl('hallo zusammen')
+      t.discord.befehl('!list')
+      t.chk('frisch per !list', await neuUnten(vorher.id, 3000))
+      await ruhig()
+      vorher = aktuell()
+      const schreibe = async (anzahl, wort = 'nachricht') => { for (let i = 0; i < anzahl; i++) { t.discord.befehl(`${wort} ${i + 1}`); await t.warte(1000) } }
+      await schreibe(4, 'hallo')
+      await t.warte(20000)
+      t.chk('4 Nachrichten: bleibt, wo sie ist', aktuell().id === vorher.id)
+      t.discord.befehl('hallo 5')
       await t.warte(5000)
-      t.chk('5 s danach: noch die alte (wartet auf Ruhe)', aktuell().id === vorher.id)
-      t.chk('nach ~10 s: neu unten', await neuUnten(vorher.id, 15000), aktuell().id)
+      t.chk('5. Nachricht: 5 s danach noch die alte (wartet auf Ruhe)', aktuell().id === vorher.id)
+      t.chk('... nach ~10 s neu unten', await neuUnten(vorher.id, 15000), aktuell().id)
       t.chk('... alte gelöscht', geloescht().some((m) => m.id === vorher.id))
+      t.chk('... stumm geschickt (keine Push-Benachrichtigung)', aktuell().flags === 4096, aktuell().flags)
       t.chk('... Inhalt gleich (2/2 online)', /\(2\/2 online\)/.test(titel()), titel())
       t.chk('... ID gemerkt (discord-status.json)', (t.datei('discord-status.json') || {}).messageId === aktuell().id, t.datei('discord-status.json'))
 
@@ -84,16 +94,25 @@ module.exports = {
       await t.warte(120000)
       t.chk('2 Minuten Ruhe: kein erneutes Schicken', aktuell().id === vorher.id && alleBisher() === anzahl, { anzahl, jetzt: alleBisher() })
 
-      // ---- Mehrere Nachrichten kurz hintereinander: nur einmal neu ----
+      // ---- Der Zähler fängt nach dem Neu-Schicken von vorn an ----
+      vorher = aktuell()
+      await schreibe(3)
+      await t.warte(20000)
+      t.chk('Danach 3 Nachrichten: bleibt', aktuell().id === vorher.id)
+      await schreibe(2)
+      t.chk('... 2 weitere (zusammen 5): neu unten', await neuUnten(vorher.id, 20000))
+
+      // ---- 5 Nachrichten kurz hintereinander: nur einmal neu ----
+      await ruhig()
       vorher = aktuell()
       const geloeschtVorher = geloescht().length
-      for (const x of ['a', 'b', 'c']) { t.discord.befehl(x); await t.warte(4000) }
+      for (let i = 0; i < 7; i++) { t.discord.befehl(`schnell ${i}`); await t.warte(4000) }
       t.chk('während geschrieben wird: bleibt, wo sie ist', aktuell().id === vorher.id)
       t.chk('danach: einmal neu unten', await neuUnten(vorher.id, 15000))
       await t.warte(30000)
       t.chk('... genau einmal (eine alte gelöscht)', geloescht().length === geloeschtVorher + 1 && sichtbar().length === 1, { vorher: geloeschtVorher, jetzt: geloescht().length })
 
-      // ---- Dauer-Geschreibsel: spätestens nach 60 s trotzdem nach unten ----
+      // ---- Dauer-Geschreibsel: nach 5 Nachrichten spätestens 60 s später trotzdem nach unten ----
       vorher = aktuell()
       let zwischendurch = false
       for (let i = 0; i < 18; i++) {
@@ -105,21 +124,21 @@ module.exports = {
       t.chk('... aber nicht ständig (höchstens 2x)', geloescht().length - geloeschtVorher - 1 <= 2 && sichtbar().length === 1, geloescht().length - geloeschtVorher - 1)
       await ruhig()
 
-      // ---- Anderer Bot/Webhook schreibt -> auch nach unten ----
+      // ---- Andere Bots/Webhooks zählen mit ----
       vorher = aktuell()
-      t.discord.fremdbot('Nachricht von einem anderen Bot')
-      t.chk('Anderer Bot schreibt -> neu unten', await neuUnten(vorher.id, 20000))
+      for (let i = 0; i < 5; i++) t.discord.fremdbot(`Nachricht ${i} von einem anderen Bot`)
+      t.chk('5x anderer Bot -> neu unten', await neuUnten(vorher.id, 20000))
 
       // ---- !list holt sie sofort ----
       await ruhig()
       vorher = aktuell()
       const b = t.discord.befehl('!list')
-      t.chk('!list: sofort neu unten (ohne die 10 s Ruhe)', await neuUnten(vorher.id, 2000), aktuell().id)
+      t.chk('!list: sofort neu unten (ohne 5 Nachrichten und Ruhe)', await neuUnten(vorher.id, 2000), aktuell().id)
       t.chk('!list: keine eigene Antwort mehr', b.antworten.length === 0, b.antworten)
       t.chk('!status geht genauso', await (async () => { const v = aktuell(); t.discord.befehl('!status'); return neuUnten(v.id, 2000) })())
       await ruhig()
 
-      // ---- Von Hand gelöscht -> kommt wieder ----
+      // ---- Von Hand gelöscht -> kommt wieder (auch ohne 5 Nachrichten) ----
       vorher = aktuell()
       t.discord.loeschen(vorher.id)
       t.chk('Von Hand gelöscht -> kommt nach kurzer Zeit wieder', await neuUnten(vorher.id, 20000) && sichtbar().length === 1)
@@ -128,7 +147,7 @@ module.exports = {
       // ---- Discord-Störung: danach wieder genau eine ----
       vorher = aktuell()
       t.discord.offline('stoerung')
-      t.discord.befehl('während der Störung')
+      await schreibe(5, 'während der Störung')
       await t.warte(40000)
       t.chk('Störung: alte bleibt stehen', aktuell().id === vorher.id)
       t.discord.offline(false)
@@ -138,8 +157,7 @@ module.exports = {
       // ---- Bot darf nicht schreiben: einmal Hinweis, Pause, !list versucht es sofort wieder ----
       vorher = aktuell()
       t.discord.kaputt(KANAL)
-      t.discord.befehl('jetzt ohne Rechte')
-      t.discord.befehl('noch eine')
+      await schreibe(6, 'ohne Rechte')
       await t.warte(60000)
       const hinweise = t.log.filter((z) => /Discord-Status: Senden in Kanal BEFEHLE geht nicht/.test(z)).length
       t.chk('Keine Rechte: genau ein Hinweis in der Konsole', hinweise === 1, hinweise)

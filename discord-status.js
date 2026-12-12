@@ -3,9 +3,10 @@
 // - Ändert sich ein Status (online, offline, verbindet ...), wird die Nachricht bearbeitet -
 //   höchstens alle paar Sekunden, damit viele Wechsel auf einmal (z.B. beim Start) zu einer
 //   Bearbeitung zusammenfallen.
-// - Kommt eine andere Nachricht in den Kanal (von Menschen, Bots, Webhooks oder unseren eigenen
-//   Meldungen), wird die Übersicht nach kurzer Ruhe neu geschickt und die alte gelöscht. Wird
-//   ununterbrochen geschrieben, kommt sie spätestens nach maxWaitMs wieder nach unten.
+// - Sind seit der Übersicht `every` andere Nachrichten in den Kanal gekommen (von Menschen, Bots,
+//   Webhooks oder unseren eigenen Meldungen), wird sie nach kurzer Ruhe neu geschickt und die alte
+//   gelöscht. Wird ununterbrochen geschrieben, kommt sie spätestens nach maxWaitMs nach unten.
+//   Sie geht "stumm" raus (ohne Push-Benachrichtigung) - Bearbeitungen benachrichtigen ohnehin nicht.
 // - Die ID der Nachricht steht in einer kleinen Datei, damit nach einem Neustart die alte
 //   gelöscht wird statt liegen zu bleiben.
 // - Beim normalen Beenden wird sie als "AFK-Manager ist aus" markiert, damit niemand einem
@@ -15,6 +16,7 @@
 const fs = require('fs');
 
 const UNKNOWN_MESSAGE = 10008;
+const SUPPRESS_NOTIFICATIONS = 4096; // MessageFlags.SuppressNotifications ("@silent")
 const UNKNOWN_CHANNEL = 10003;
 
 function createStatusMessage(opts) {
@@ -23,6 +25,7 @@ function createStatusMessage(opts) {
     channelId,              // Kanal der Übersicht
     file,                   // Datei für die Nachrichten-ID (oder null)
     build,                  // () => { embeds: [...] } - aktueller Inhalt, ohne Uhrzeit
+    every = 5,              // erst nach so vielen anderen Nachrichten wieder nach unten
     quietMs = 10 * 1000,    // so lange muss der Kanal ruhig sein, bevor sie neu kommt
     maxWaitMs = 60 * 1000,  // spätestens dann kommt sie trotzdem
     editGapMs = 5 * 1000,   // Mindestabstand zwischen zwei Bearbeitungen
@@ -38,6 +41,7 @@ function createStatusMessage(opts) {
   const st = {
     id: null,          // aktuelle Status-Nachricht
     lastSeen: null,    // neueste Nachricht im Kanal (vom Gateway)
+    since: 0,          // andere Nachrichten seit der Übersicht
     key: null,         // Inhalt, der gerade in der Nachricht steht
     builtKey: null,    // zuletzt gebauter Inhalt (für die Uhrzeit "Stand")
     changedAt: Date.now(),
@@ -170,7 +174,8 @@ function createStatusMessage(opts) {
     let msg;
     try {
       const ch = await getChannel();
-      msg = await ch.send(payload);
+      // stumm (nur beim Schicken - beim Bearbeiten lässt Discord dieses Kennzeichen nicht zu)
+      msg = await ch.send({ ...payload, flags: SUPPRESS_NOTIFICATIONS });
     } catch (e) {
       if (!st.pendingSince) st.pendingSince = Date.now();
       handleError('Senden', e);
@@ -178,6 +183,7 @@ function createStatusMessage(opts) {
     }
     const old = st.id;
     st.id = msg.id;
+    st.since = 0;
     st.key = key;
     st.lastEditAt = Date.now();
     st.blockLogged = false;
@@ -244,7 +250,8 @@ function createStatusMessage(opts) {
     st.lastSeen = message.id;
     if (!st.started || st.stopped) return;
     if (message.id && message.id === st.id) return; // das ist sie selbst
-    scheduleRepost();
+    st.since++;
+    if (st.since >= Math.max(1, every)) scheduleRepost();
   }
 
   function deleted(messageId) {
