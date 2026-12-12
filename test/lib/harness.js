@@ -570,14 +570,19 @@ const t = {
     befehl (content, { rollen = true, autor = 'tester', kanal = 'BEFEHLE' } = {}) {
       const antworten = []
       const reaktionen = []
+      const befehlId = 'u' + (++fremdZaehler)
       fakeDiscord.emit('messageCreate', {
-        id: 'u' + (++fremdZaehler),
+        id: befehlId,
         author: { bot: false, id: 'u-' + autor, username: autor },
         member: { roles: { cache: { some: () => rollen } } },
         channelId: kanal,
         channel: { id: kanal, name: kanal },
         content,
-        reply: async (x) => { antworten.push(typeof x === 'string' ? x : JSON.stringify(x)) },
+        reply: async (x) => {
+          antworten.push(typeof x === 'string' ? x : JSON.stringify(x))
+          // wie bei echtem Discord: die Antwort kommt als eigene Nachricht mit Verweis auf den Befehl
+          setImmediate(() => fakeDiscord.emit('messageCreate', { id: 'r' + (++fremdZaehler), type: 19, reference: { messageId: befehlId }, author: { bot: true, id: 'bot', username: 'AFK' }, channelId: kanal, channel: { id: kanal, name: kanal }, content: typeof x === 'string' ? x : '' }))
+        },
         react: async (e) => { reaktionen.push(e) },
       })
       return { antworten, reaktionen }

@@ -5,6 +5,8 @@
 - Die Account-Übersicht im Bot-Kanal kommt nicht mehr nach jeder anderen Nachricht neu, sondern
   erst nach 5 (`DISCORD_STATUS_EVERY`, 1 = wie vorher). Danach wie bisher 10 s Ruhe abwarten bzw.
   spätestens 60 s. `!list` und eine von Hand gelöschte Übersicht holen sie weiter sofort zurück.
+- Ein Befehl und die Antwort des Bots darauf zählen zusammen als eine Nachricht (Antworten unseres
+  Bots mit Verweis auf eine Nachricht zählen nicht extra); eigene Meldungen zählen weiter.
 - Sie wird „stumm“ geschickt (`SuppressNotifications`), damit nicht zu jeder Meldung eine zweite
   Benachrichtigung kommt. Beim Bearbeiten lässt Discord dieses Kennzeichen nicht zu; das ist auch
   nicht nötig, weil Bearbeitungen nicht benachrichtigen.
