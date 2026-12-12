@@ -473,11 +473,14 @@ b) Bot (für Befehle und Buttons):
    - Geht ein Account online, offline oder verbindet neu, wird diese
      Nachricht einfach bearbeitet (höchstens alle 5 Sekunden, viele
      Änderungen auf einmal werden zusammengefasst).
-   - Schreibt jemand anderes in den Kanal (auch andere Bots oder die eigenen
-     Meldungen), schickt der Bot die Übersicht nach 10 Sekunden Ruhe neu und
-     löscht die alte - so steht sie wieder unten, ohne den Kanal zu füllen.
-     Wird ununterbrochen geschrieben, kommt sie spätestens nach einer Minute
-     nach unten. Mit !list holst du sie sofort.
+   - Sind seit der Übersicht 5 andere Nachrichten in den Kanal gekommen (auch
+     von anderen Bots oder die eigenen Meldungen), schickt der Bot sie nach 10
+     Sekunden Ruhe neu und löscht die alte - so bleibt sie in der Nähe, ohne
+     den Kanal zu füllen. Sie kommt "stumm", also ohne Push-Benachrichtigung.
+     Wird ununterbrochen geschrieben, kommt sie spätestens eine Minute nach
+     der 5. Nachricht nach unten. Mit !list holst du sie sofort.
+     Wie viele Nachrichten: DISCORD_STATUS_EVERY=5 in der .env (1 = nach
+     jeder Nachricht).
    - Löscht jemand die Übersicht, kommt sie nach kurzer Zeit wieder.
    - Beim Beenden des Managers (Update, Neustart) steht drin "AFK-Manager ist
      aus"; beim nächsten Start wird sie durch eine neue ersetzt. Welche
