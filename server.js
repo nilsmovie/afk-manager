@@ -1516,6 +1516,10 @@ let sequentialWatchdogTimer = null;
 const SEQUENTIAL_STEP_DELAY_MS = 10 * 1000; // Pause nach einem ERFOLGREICHEN Login, bevor der naechste startet
 const SEQUENTIAL_RETRY_DELAY_MS = 60 * 1000; // Pause nach einem FEHLGESCHLAGENEN Versuch, bevor derselbe Account nochmal versucht wird
 const SEQUENTIAL_WATCHDOG_MS = 45 * 1000; // Sicherheitsnetz, falls mal weder login noch end kommt (haengender Login-Versuch)
+// Sicherheitsnetz pro Java-Account (unabhaengig von der Warteschlange): so lange darf ein Verbindungsversuch
+// ohne Login dauern, bevor er abgebrochen und neu gestartet wird. Die Zeit, in der ein Login-Code offen ist,
+// zaehlt nicht mit (darauf wartet ein Mensch).
+const JAVA_CONNECT_GUARD_MS = Math.max(1, parseFloat(process.env.MC_JAVA_CONNECT_TIMEOUT_MIN) || 3) * 60 * 1000;
 // Microsoft-Login-Codes: Ein Code gilt so lange, wie Microsoft es vorgibt (meist 15 Minuten).
 // Laeuft er ab, fordert die Login-Bibliothek selbst einen neuen an. Bleiben MSA_MAX_CODES Codes
 // hintereinander unbenutzt, wird der Login fuer diesen Account pausiert (bis jemand auf Start
@@ -2069,6 +2073,19 @@ function scheduleSequentialRetry(username) {
 }
 
 function attemptSequentialStart(username) {
+  // Ist gerade ein ANDERER Account dran (z.B. laeuft die 60-s-Wiederholung eines gescheiterten Accounts ab,
+  // waehrend der naechste schon verbindet): nicht dazwischenfunken. Frueher wurde hier dessen
+  // Sicherheitsnetz abgeschaltet - hing sein Versuch, stand er fuer immer auf "verbinde...".
+  // Stattdessen in die Warteschlange; dort entscheidet wie immer die Reihenfolge der Liste.
+  if (currentlyProcessing && currentlyProcessing !== username) {
+    pendingReconnectSet.add(username);
+    if (bots[username] && !bots[username].bot) {
+      bots[username].status = 'Warteschlange...';
+      broadcastAccountList();
+    }
+    logChat(username, `--- erneuter Versuch wartet in der Warteschlange (gerade verbindet ${connLabel(currentlyProcessing)}) ---`);
+    return;
+  }
   currentlyProcessing = username;
   if (bots[username]) {
     bots[username].status = 'verbinde...';
@@ -3437,6 +3454,22 @@ function startBot(username) {
     boat: ingame.createBoatDriver(bot, (m) => console.log(`[${username}] ${m}`)),
   };
   ingame.trackWorldName(bot); // fuer die Anzeige "Welt: ..." in der Bewegung
+
+  // Sicherheitsnetz pro Account: kommt nach JAVA_CONNECT_GUARD_MS kein Login (und ist kein Login-Code
+  // offen), wird der Versuch abgebrochen und neu gestartet. Faengt alles ab, wobei weder 'login' noch
+  // 'end' kommt - auch nach einer Code-Eingabe, wo das Netz der Warteschlange nicht mehr gilt.
+  let connectSince = Date.now();
+  const connectGuard = setInterval(() => {
+    const st = bots[username];
+    if (!st || st.bot !== bot || loggedInAt) { clearInterval(connectGuard); return; }
+    if (st.msaTimer) { connectSince = Date.now(); return; } // wartet auf die Code-Eingabe
+    if (Date.now() - connectSince < JAVA_CONNECT_GUARD_MS) return;
+    clearInterval(connectGuard);
+    const min = Math.round(JAVA_CONNECT_GUARD_MS / 60000);
+    logChat(username, `--- nach ${min} Minuten immer noch kein Login - Verbindungsversuch wird abgebrochen und neu gestartet ---`);
+    forceKillBot(username);
+    connectionEnded(`kein Login nach ${min} Minuten`);
+  }, Math.min(15000, JAVA_CONNECT_GUARD_MS / 4));
   // Dialoge vom Server (eigene Fenster mit Text, Eingaben und Knoepfen, ab 1.21.6) fuers Dashboard
   dialoge.trackDialogs(bot, { onLog: (m) => console.log(`[${username}] [Dialog] ${m}`) });
   // Wer kommt neu in die Spielerliste? (fuer die Pruefung vor dem Reconnect anderer Accounts)
@@ -3575,6 +3608,24 @@ function startBot(username) {
     const message = String((err && err.message) || err);
     logChat(username, `--- Fehler: ${message} ---`);
     lastError = { message, at: Date.now() };
+
+    // Fehler, BEVOR eine Verbindung zum Server besteht - meist ist die Anmeldung bei Microsoft/Mojang
+    // gescheitert (z.B. "429 Too Many Requests", wenn sich nach einem Server-Neustart viele Accounts
+    // kurz hintereinander anmelden). Die Bibliothek baut dann gar keine Verbindung auf, und es kommt nie
+    // ein 'end' - der Account stand sonst fuer immer auf "verbinde...". Also selbst beenden, damit der
+    // normale Ablauf (neuer Versuch) greift. Ist ein Login-Code offen, kuemmert sich dessen Ablauf darum.
+    if (!(bot._client && bot._client.socket) && !(bots[username] && bots[username].msaTimer)) {
+      setTimeout(() => {
+        if (bots[username]?.bot !== bot) return; // inzwischen beendet oder gestoppt
+        if (bot._client && bot._client.socket) return; // doch noch verbunden - normale Behandlung
+        const first = message.split('\n')[0].replace(/\s*\{\s*$/, '').trim();
+        const short = first.length > 80 ? first.slice(0, 80) + '...' : first;
+        logChat(username, '--- Anmeldung gescheitert, bevor eine Verbindung zum Server bestand - Versuch wird beendet ---');
+        forceKillBot(username);
+        connectionEnded(`Anmeldung gescheitert: ${short}`);
+      }, 2000);
+      return;
+    }
 
     // Netzwerkfehler (ECONNRESET, EPIPE, ETIMEDOUT): Die Bibliothek beendet die Verbindung dann
     // selbst, gleich danach kommt 'end' und damit der normale Reconnect - hier passiert nichts.

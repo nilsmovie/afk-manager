@@ -131,6 +131,8 @@ class FakeJavaBot extends EventEmitter {
     this.steuerung = []
     this._client = new EventEmitter()
     this._client.state = 'play'
+    // Verbindung zum Server steht (bei echtem minecraft-protocol erst nach der Microsoft-Anmeldung)
+    this._client.socket = {}
     // Inventar, Welt und Fahrzeug fuer die Steuerungs-Tests
     this.registry = fakeRegistry()
     this.inventory = new FakeInventory(this.registry)
@@ -286,6 +288,11 @@ class FakeJavaBot extends EventEmitter {
   kick (grund) { this.emit('kicked', grund, true); this.beendet = true; this.emit('end', 'kicked') }
   trennen () { this.beendet = true; this.emit('end', 'socketClosed') }
   fehler (msg, code) { const e = new Error(msg); if (code) e.code = code; this.emit('error', e) }
+  // Microsoft/Mojang-Anmeldung scheitert, BEVOR eine Verbindung besteht (z.B. 429): wie bei
+  // minecraft-protocol nur ein 'error', kein Socket und nie ein 'end'
+  anmeldungScheitert (msg = '429 Too Many Requests {\n  "path" : "/minecraft/profile"\n}') { this._client.socket = null; this.emit('error', new Error(msg)) }
+  // Verbindungsversuch haengt einfach (kein login, kein end, kein Fehler)
+  haengt () { this._client.socket = null }
   // json: optional der Aufbau der Nachricht wie im Spiel ({ text, color, extra: [...] }) fuer Farben
   chatEmpfangen (text, json) { this.emit('message', { toString: () => text, ...(json || {}) }) }
   // Dialog vom Server (Java ab 1.21.6): NBT-Compound (prismarine-nbt) oder Nummer in der Registry
