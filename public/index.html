@@ -794,6 +794,21 @@
     border-radius: 8px;
   }
   .chat-line { margin-bottom: 5px; }
+  /* Stellen mit Popup (wie im Spiel beim Draufzeigen): gepunktet unterstrichen */
+  .chat-hov { text-decoration-line: underline; text-decoration-style: dotted; text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: help; }
+  .chat-hover {
+    position: fixed; z-index: 70; pointer-events: none;
+    max-width: min(380px, calc(100vw - 16px));
+    background: rgba(16, 0, 16, 0.96); border: 2px solid #2a0a5e; border-radius: 4px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); padding: 6px 9px;
+    color: #fff; font-size: 13px; line-height: 1.45; white-space: pre-wrap; word-break: break-word;
+  }
+  .chat-hover[hidden] { display: none; }
+  .chat-hover .hv-head { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+  .chat-hover .hv-head img { width: 18px; height: 18px; image-rendering: pixelated; }
+  .chat-hover .hv-sub { color: #aaa; font-size: 12px; }
+  .chat-hover .hv-lore { color: #aa00aa; }
+  .chat-hover .hv-id { color: #555; font-size: 11.5px; margin-top: 2px; }
   .chat-user { color: var(--chat-time-color); opacity: 0.85; }
   .chat-off {
     color: var(--text-sub);
@@ -1485,6 +1500,7 @@
       </div>
       <div class="chatlog-wrap">
         <div id="chatlog"></div>
+        <div class="chat-hover" id="chatHover" hidden></div>
         <button type="button" class="chat-new-btn" id="chatNewBtn" hidden>↓ Neue Nachrichten</button>
       </div>
       <div class="send-row">
@@ -3087,6 +3103,7 @@ function readableChatColor(hex) {
 }
 function chatTextHtml(msg) {
   if (!Array.isArray(msg.segs) || msg.segs.length === 0) return escapeHtml(msg.text);
+  const refs = new Map(); // Popup -> Nummer (gleiches Popup über mehrere Stücke)
   return msg.segs.map((x) => {
     const css = [];
     if (typeof x.c === 'string' && /^#[0-9A-Fa-f]{6}$/.test(x.c)) css.push(`color:${readableChatColor(x.c.toUpperCase())}`);
@@ -3095,9 +3112,100 @@ function chatTextHtml(msg) {
     const deco = [x.u ? 'underline' : '', x.s ? 'line-through' : ''].filter(Boolean).join(' ');
     if (deco) css.push(`text-decoration:${deco}`);
     const t = escapeHtml(x.t);
-    return css.length ? `<span style="${css.join(';')}">${t}</span>` : t;
+    // Popup: beim ersten Stück steht der Inhalt, weitere verweisen mit einer Zahl darauf
+    const hv = typeof x.h === 'number' ? (msg.segs[x.h] && msg.segs[x.h].h) : x.h;
+    let hovAttr = '';
+    if (hv && typeof hv === 'object') {
+      if (!refs.has(hv)) refs.set(hv, chatHoverRef(hv));
+      hovAttr = ` class="chat-hov" data-hov="${refs.get(hv)}"`;
+    }
+    return css.length || hovAttr ? `<span${hovAttr}${css.length ? ` style="${css.join(';')}"` : ''}>${t}</span>` : t;
   }).join('');
 }
+
+// ---------- Popups im Chat ----------
+// Mit der Maus: beim Draufzeigen. Am Handy (oder per Klick): antippen, woanders tippen schließt.
+const chatHoverEl = document.getElementById('chatHover');
+const chatHovers = new Map();
+let chatHoverNext = 1;
+let chatHoverPinned = null; // angetipptes Stück
+function chatHoverRef(h) {
+  const id = chatHoverNext++;
+  chatHovers.set(id, h);
+  if (chatHovers.size > 5000) chatHovers.delete(chatHovers.keys().next().value);
+  return id;
+}
+// Farben wie im Spiel (dunkles Popup - keine Anpassung an das Farbschema nötig)
+function hoverSegsHtml(segs, base) {
+  if (!Array.isArray(segs)) return '';
+  return segs.map((x) => {
+    const css = [];
+    const c = typeof x.c === 'string' && /^#[0-9A-Fa-f]{6}$/.test(x.c) ? x.c : base;
+    if (c) css.push(`color:${c}`);
+    if (x.b) css.push('font-weight:700');
+    if (x.i) css.push('font-style:italic');
+    const deco = [x.u ? 'underline' : '', x.s ? 'line-through' : ''].filter(Boolean).join(' ');
+    if (deco) css.push(`text-decoration:${deco}`);
+    return `<span${css.length ? ` style="${css.join(';')}"` : ''}>${escapeHtml(String(x.t || ''))}</span>`;
+  }).join('');
+}
+function chatHoverHtml(h) {
+  if (h.k === 'text') return hoverSegsHtml(h.segs);
+  if (h.k === 'item') {
+    const id = String(h.id || '');
+    const img = /^[a-z0-9_]{1,64}$/.test(id) ? `<img src="/item-icons/${encodeURIComponent(id)}" alt="" onerror="this.remove()" />` : '';
+    const name = h.name ? hoverSegsHtml(h.name, '#FFFFFF') : `<span>${escapeHtml(h.label || id)}</span>`;
+    const lore = Array.isArray(h.lore) ? h.lore.map((l) => `<div class="hv-lore">${hoverSegsHtml(l, '#AA00AA')}</div>`).join('') : '';
+    return `<div class="hv-head">${img}${name}${h.count ? ` <span class="hv-sub">× ${escapeHtml(h.count)}</span>` : ''}</div>${lore}<div class="hv-id">minecraft:${escapeHtml(id)}</div>`;
+  }
+  if (h.k === 'entity') {
+    const name = h.name ? hoverSegsHtml(h.name, '#FFFFFF') : escapeHtml(h.label || h.type || '');
+    const parts = [`<div class="hv-head">${name}</div>`];
+    if (h.type) parts.push(`<div class="hv-sub">${escapeHtml(h.label || h.type)}</div>`);
+    if (h.uuid) parts.push(`<div class="hv-id">${escapeHtml(h.uuid)}</div>`);
+    return parts.join('');
+  }
+  return '';
+}
+function showChatHover(el) {
+  const h = chatHovers.get(Number(el.dataset.hov));
+  const html = h ? chatHoverHtml(h) : '';
+  if (!html) { hideChatHover(); return; }
+  chatHoverEl.innerHTML = html;
+  chatHoverEl.hidden = false;
+  // unter das Stück, sonst darüber; nie aus dem Bild
+  const r = el.getBoundingClientRect();
+  const w = chatHoverEl.offsetWidth;
+  const hgt = chatHoverEl.offsetHeight;
+  let left = Math.min(Math.max(8, r.left), window.innerWidth - w - 8);
+  let top = r.bottom + 6;
+  if (top + hgt > window.innerHeight - 8) top = r.top - hgt - 6;
+  if (top < 8) top = 8;
+  chatHoverEl.style.left = `${Math.round(Math.max(8, left))}px`;
+  chatHoverEl.style.top = `${Math.round(top)}px`;
+}
+function hideChatHover() {
+  chatHoverPinned = null;
+  if (!chatHoverEl.hidden) chatHoverEl.hidden = true;
+}
+chatlogEl.addEventListener('mouseover', (e) => {
+  if (chatHoverPinned || touchInput()) return;
+  const el = e.target.closest('.chat-hov');
+  if (el && chatlogEl.contains(el)) showChatHover(el);
+  else hideChatHover();
+});
+chatlogEl.addEventListener('mouseleave', () => { if (!chatHoverPinned) hideChatHover(); });
+chatlogEl.addEventListener('click', (e) => {
+  const el = e.target.closest('.chat-hov');
+  if (!el || !chatlogEl.contains(el)) return;
+  if (chatHoverPinned === el) { hideChatHover(); return; }
+  showChatHover(el);
+  chatHoverPinned = el;
+});
+document.addEventListener('click', (e) => {
+  if (chatHoverPinned && !(e.target.closest && e.target.closest('.chat-hov'))) hideChatHover();
+});
+chatlogEl.addEventListener('scroll', () => hideChatHover(), { passive: true });
 // Farbschema gewechselt -> Farben neu an den Hintergrund anpassen
 document.getElementById('themeSelect').addEventListener('change', () => {
   chatBgRgb = null;

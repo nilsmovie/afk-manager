@@ -215,6 +215,13 @@ Gut zu wissen:
  - Rechts im Dashboard: Live-Chat (über den gewählten Account schreiben),
    "Bewegung" (Laufen, Springen, Schleichen, Klicks, Absteigen) und "Inventar".
    Beide zeigen immer denselben Account (nur Java-Accounts).
+ - Popups im Chat: Stellen, an denen im Spiel beim Draufzeigen ein Kästchen
+   erscheint (z.B. Rang oder Clan am Namen, ein gezeigtes Item, ein Spieler),
+   sind im Chat gepunktet unterstrichen. Mit der Maus draufzeigen bzw. am
+   Handy antippen zeigt das Kästchen (nochmal antippen oder woanders tippen
+   schließt es). Bei Items stehen Name, Beschreibung und Art drin, bei
+   Spielern Name und UUID. Klick-Aktionen aus dem Chat (z.B. "klicke für
+   /tpa") führt das Dashboard nicht aus.
  - Oben in der Bewegung steht, wo der Account gerade ist: Dimension (Oberwelt,
    Nether, Ende bzw. der Name einer eigenen Welt), Koordinaten wie mit F3 und
    die Blickrichtung. In Oberwelt/Nether steht die umgerechnete Stelle in der
