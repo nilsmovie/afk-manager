@@ -267,7 +267,10 @@ class FakeJavaBot extends EventEmitter {
     const Item = require(path.join(REPO, 'node_modules', 'prismarine-item'))(reg)
     this._fensterNr = (this._fensterNr || 0) + 1
     const win = windows.createWindow(this._fensterNr, type, title === undefined ? '' : chatNbt(title))
-    for (const [slot, [name, count, extra]] of Object.entries(inhalt)) {
+    for (const [slot, eintrag] of Object.entries(inhalt)) {
+      // fertiges Item (z.B. t.item(...) mit Komponenten) direkt hineinlegen
+      if (eintrag && !Array.isArray(eintrag)) { win.updateSlot(Number(slot), eintrag); continue }
+      const [name, count, extra] = eintrag
       const it = new Item(reg.itemsByName[name].id, count || 1)
       if (extra && extra.name) it.customName = chatNbt(extra.name)
       if (extra && extra.lore) it.customLore = extra.lore.map(chatNbt)
@@ -324,6 +327,16 @@ let registryCache = null
 function fakeRegistry () {
   if (!registryCache) registryCache = require(path.join(REPO, 'node_modules', 'prismarine-registry'))('1.21.4')
   return registryCache
+}
+// Echte prismarine-item-Items mit Komponenten (wie ab 1.20.5 vom Server), z.B. Shulkerkiste mit Inhalt:
+//   echtesItem('shulker_box', 1, [{ type: 'container', data: { contents: [rohSlot('diamond', 12), rohSlot()] } }])
+function rohSlot (name, count = 1, komponenten = []) {
+  if (!name) return { itemCount: 0 }
+  return { itemCount: count, itemId: fakeRegistry().itemsByName[name].id, addedComponentCount: komponenten.length, removedComponentCount: 0, components: komponenten, removeComponents: [] }
+}
+function echtesItem (name, count = 1, komponenten = []) {
+  const Item = require(path.join(REPO, 'node_modules', 'prismarine-item'))(fakeRegistry())
+  return Item.fromNotch(rohSlot(name, count, komponenten))
 }
 function fakeItem (reg, name, count = 1, extra = {}) {
   const d = reg.itemsByName[name]
@@ -513,6 +526,8 @@ const cookies = {}
 const t = {
   PHASE,
   lauf,
+  item: echtesItem,
+  rohSlot,
   log: logZeilen,
   chk (name, ok, detail) {
     if (ok) { bestanden++; process.stdout.write(`  ok    ${name}\n`) } else { fehlgeschlagen++; process.stdout.write(`  FEHLER ${name}${detail !== undefined ? `  -> ${typeof detail === 'string' ? detail : JSON.stringify(detail)}` : ''}\n`) }

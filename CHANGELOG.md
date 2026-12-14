@@ -1,5 +1,19 @@
 # Änderungen
 
+## Inhalt von Shulkerkisten und Bündeln im Inventar (Dezember 2026)
+
+- `ingame.js`: `itemInfo()` liefert für Shulkerkisten/Bündel `contents: { kind, size, items[, more] }`
+  aus der Komponente `container` bzw. `bundle_contents` (ab 1.20.5), vorher aus dem NBT
+  (`BlockEntityTag.Items`/`Items`). Plätze wie im Spiel (leere Plätze zählen mit), höchstens 64
+  Items; die Items darin ohne Beschreibung und ohne eigenen Inhalt (klein halten). Leere
+  Shulkerkiste/leeres Bündel: `items: []`.
+- Dashboard: Mit der Maus erscheint neben dem Feld ein schwebendes Kästchen (Raster mit Bildern und
+  Anzahl, darunter zusammengezählt) – im Inventar und in offenen Fenstern, bleibt beim Neuzeichnen
+  stehen, nie aus dem Bild. Am Handy (und bei Auswahl) steht der Inhalt im Detailbereich.
+- Tests: Harness mit `t.item()`/`t.rohSlot()` (echte prismarine-item-Items mit Komponenten), Fenster
+  nehmen auch fertige Items; neues Szenario 54. Hinweis für Browser-Tests: Playwrights Wartezeiten
+  laufen im Zeitraffer mit (gleicher Prozess) – auf Daten der Seite mit `loadInventory(true)` warten.
+
 ## Status-Übersicht: erst nach 5 Nachrichten neu, und stumm (Dezember 2026)
 
 - Die Account-Übersicht im Bot-Kanal kommt nicht mehr nach jeder anderen Nachricht neu, sondern

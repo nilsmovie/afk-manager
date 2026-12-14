@@ -234,6 +234,12 @@ Gut zu wissen:
    Essen/Tränken gibt es "Essen"/"Trinken" (geht nur mit Hunger, goldene Äpfel,
    Tränke und Milch immer). "Rechtsklick" in der Bewegung gedrückt halten
    benutzt das Item wie im Spiel (Essen, Bogen, Schild), Loslassen beendet es.
+ - Shulkerkisten und Bündel: Mit der Maus über so ein Item fahren - daneben
+   erscheint ein Kästchen mit dem Inhalt (wie im Spiel: Plätze mit Bildern
+   und Anzahl, darunter zusammengezählt, z.B. "17× Diamant"). Am Handy das
+   Item antippen, dann steht der Inhalt unter dem Inventar. Geht im eigenen
+   Inventar und in offenen Fenstern (Kisten, Menüs). Der Server schickt den
+   Inhalt mit dem Item mit; eine leere Kiste zeigt "Leer".
  - Rechtsklick auf einen Stapel nimmt wie im Spiel die Hälfte an die Maus
    (am Handy: Item antippen, "Hälfte nehmen"). Danach legt ein Linksklick
    alles ab, ein Rechtsklick eins. "Zurücklegen" legt es wieder ins Inventar.
