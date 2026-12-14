@@ -388,7 +388,77 @@ function hasGlint(item) {
   return GLINT_ITEMS.has(String(item.name || ''));
 }
 
-function itemInfo(item, slot, registry, fmt) {
+// ---------- Inhalt von Shulkerkisten und Bündeln ----------
+// Ab 1.20.5 steht der Inhalt als Komponente am Item ("container": Plätze der Reihe nach, leere
+// Plätze als leere Stapel; "bundle_contents": nur die Items), davor im NBT (BlockEntityTag.Items
+// bzw. Items mit "Slot"). Der Server schickt ihn mit, wie im Spiel beim Draufzeigen.
+const MAX_CONTENTS = 64;
+const CONTAINER_ITEM_RE = /(^|_)shulker_box$|^bundle$|_bundle$/;
+function containerSize(name, highest) {
+  if (/shulker_box$|chest$|barrel$/.test(name)) return Math.max(27, highest);
+  if (/^(dispenser|dropper|crafter)$/.test(name)) return Math.max(9, highest);
+  if (name === 'hopper') return Math.max(5, highest);
+  return highest;
+}
+function readContents(item, registry, fmt) {
+  const name = String(item.name || '');
+  let raw = null;
+  let kind = null;
+  try {
+    const cm = item.componentMap;
+    if (cm && typeof cm.get === 'function') {
+      const c = cm.get('container');
+      if (c && c.data && Array.isArray(c.data.contents)) { raw = c.data.contents; kind = 'container'; }
+      const b = !raw && cm.get('bundle_contents');
+      if (b && b.data && Array.isArray(b.data.contents)) { raw = b.data.contents; kind = 'bundle'; }
+    }
+  } catch (e) {
+    raw = null;
+  }
+  const Item = item.constructor;
+  const found = []; // [{ slot, item }]
+  if (raw && Item && typeof Item.fromNotch === 'function') {
+    raw.slice(0, 256).forEach((x, i) => {
+      if (!x || !x.itemCount) return;
+      let sub = null;
+      try { sub = Item.fromNotch(x); } catch (e) { sub = null; }
+      if (sub) found.push({ slot: kind === 'container' ? i : found.length, item: sub });
+    });
+  } else if (!raw && item.nbt && Item && registry) {
+    // aeltere Versionen: NBT
+    try {
+      const nbt = require('prismarine-nbt').simplify(item.nbt) || {};
+      const list = (nbt.BlockEntityTag && nbt.BlockEntityTag.Items) || nbt.Items;
+      if (Array.isArray(list)) {
+        kind = /bundle$/.test(name) ? 'bundle' : 'container';
+        for (const e of list.slice(0, 256)) {
+          const def = e && typeof e.id === 'string' && registry.itemsByName && registry.itemsByName[e.id.replace(/^minecraft:/, '')];
+          const count = Number(e && (e.Count !== undefined ? e.Count : e.count)) || 0;
+          if (!def || count <= 0) continue;
+          found.push({ slot: kind === 'container' && Number.isInteger(e.Slot) ? e.Slot : found.length, item: new Item(def.id, count) });
+        }
+      }
+    } catch (e) {
+      // ohne Inhalt
+    }
+  }
+  // Leere Shulkerkiste/leeres Bündel: auch anzeigen ("leer")
+  if (!kind && !CONTAINER_ITEM_RE.test(name)) return undefined;
+  if (!kind) kind = /bundle$/.test(name) ? 'bundle' : 'container';
+  const items = [];
+  let highest = 0;
+  for (const f of found) {
+    if (items.length >= MAX_CONTENTS) break;
+    const info = itemInfo(f.item, f.slot, registry, fmt, { nested: true });
+    if (!info) continue;
+    items.push(info);
+    highest = Math.max(highest, f.slot + 1);
+  }
+  const size = kind === 'bundle' ? items.length : containerSize(name, highest);
+  return { kind, size, items, more: Math.max(0, found.length - items.length) || undefined };
+}
+
+function itemInfo(item, slot, registry, fmt, opts = {}) {
   if (!item) return null;
   let custom = '';
   let customLine = null;
@@ -408,7 +478,7 @@ function itemInfo(item, slot, registry, fmt) {
     label: germanName(item.name) || String(item.displayName || item.name || ''),
     custom: custom || undefined,
     customSegs: custom && customLine && customLine.segs ? customLine.segs : undefined,
-    lore: readLore(item, fmt),
+    lore: opts.nested ? undefined : readLore(item, fmt),
     count: Number(item.count) || 0,
     stackSize: Number(item.stackSize) || 64,
     enchants,
@@ -422,6 +492,14 @@ function itemInfo(item, slot, registry, fmt) {
     }
   } catch (e) {
     // ohne Haltbarkeit
+  }
+  if (!opts.nested) {
+    try {
+      const contents = readContents(item, registry, fmt);
+      if (contents) info.contents = contents;
+    } catch (e) {
+      // ohne Inhalt
+    }
   }
   return info;
 }

@@ -1258,6 +1258,24 @@
   .inv-detail .d-lore { display: flex; flex-direction: column; gap: 1px; margin: 3px 0 2px; color: var(--text-sub); }
   .inv-detail .d-help { font-size: 11.5px; color: var(--text-sub); margin-top: 6px; }
   .inv-detail .d-name small { font-weight: 400; color: var(--text-sub); }
+  /* Inhalt von Shulkerkisten/Bündeln: schwebend neben dem Feld (Maus) bzw. im Detailbereich (Handy) */
+  .item-peek {
+    position: fixed; z-index: 60; pointer-events: none;
+    background: var(--bg-card); border: 1px solid var(--card-border); border-radius: 10px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.38); padding: 8px 10px;
+    --peek-cell: 30px; max-width: calc(100vw - 16px);
+  }
+  .item-peek[hidden] { display: none; }
+  .peek-title { font-size: 12.5px; font-weight: 600; margin-bottom: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 320px; }
+  .peek-grid { display: grid; gap: 3px; }
+  .slot.mini { width: var(--peek-cell, 30px); border-radius: 5px; cursor: default; }
+  .slot.mini .cnt { font-size: 10px; right: 2px; }
+  .slot.mini .sym { font-size: 14px; }
+  .peek-sum { font-size: 11.5px; color: var(--text-sub); margin-top: 6px; max-width: 320px; line-height: 1.35; }
+  .peek-empty { font-size: 12px; color: var(--text-sub); }
+  .inv-detail .d-contents { margin: 4px 0 8px; --peek-cell: 30px; }
+  .inv-detail .d-contents .peek-grid { max-width: 100%; }
+  @media (max-width: 420px) { .inv-detail .d-contents { --peek-cell: 28px; } }
 
   .cat-control-row {
     display: block;
@@ -1556,6 +1574,7 @@
       </div>
     </div>
 
+    <div class="item-peek" id="itemPeek" hidden></div>
     <div class="card" id="invCard">
       <div class="inv-header">
         <h2 style="margin:0;">Inventar</h2>
@@ -3381,6 +3400,7 @@ function renderInventory() {
   if (dlg) {
     document.getElementById('invWindow').hidden = true;
     document.getElementById('invNormal').hidden = true;
+    hidePeek();
     renderDialog(dlg);
     renderVehicleHint();
     return;
@@ -3392,7 +3412,88 @@ function renderInventory() {
   if (win) renderWindow(win);
   else renderInvSlots();
   renderVehicleHint();
+  if (peekTarget) showPeek();
 }
+
+// ---------- Inhalt von Shulkerkisten und Bündeln ----------
+function contentsHtml(it) {
+  const c = it && it.contents;
+  if (!c) return '';
+  const items = Array.isArray(c.items) ? c.items : [];
+  if (!items.length) return `<div class="peek-empty">${c.kind === 'bundle' ? 'Das Bündel ist leer.' : 'Leer'}</div>`;
+  const bundle = c.kind === 'bundle';
+  const n = bundle ? items.length : Math.min(256, Math.max(Number(c.size) || 0, ...items.map((x) => Number(x.slot) + 1)));
+  const cols = bundle ? Math.min(9, n) : n === 5 ? 5 : n === 9 ? 3 : 9;
+  const bySlot = new Map(items.map((x) => [Number(x.slot), x]));
+  let cells = '';
+  for (let i = 0; i < n; i++) {
+    const x = bySlot.get(i);
+    const ench = x && ((x.enchants && x.enchants.length) || x.glint) ? ' ench' : '';
+    cells += `<span class="slot mini${ench}"${x ? ` title="${escapeHtml(winTooltip(x))}"` : ''}>${x ? slotInner(x) : ''}</span>`;
+  }
+  // darunter zusammengezählt (gleiche Items = eine Zeile), damit man es auch ohne Bilder lesen kann
+  const sum = new Map();
+  for (const x of items) {
+    const k = winItemName(x);
+    sum.set(k, (sum.get(k) || 0) + (Number(x.count) || 0));
+  }
+  const list = [...sum.entries()].sort((a, b) => b[1] - a[1]);
+  const text = list.slice(0, 8).map(([k, v]) => `${escapeHtml(v)}× ${escapeHtml(k)}`).join(' · ') +
+    (list.length > 8 ? ` · und ${list.length - 8} weitere` : '') + (c.more ? ` (+${escapeHtml(c.more)} weitere Plätze)` : '');
+  return `<div class="peek-grid" style="grid-template-columns:repeat(${cols}, var(--peek-cell))">${cells}</div><div class="peek-sum">${text}</div>`;
+}
+// Zusatz-Anzeige zu einem Item (Inhalt) - im Detailbereich und im schwebenden Kästchen
+function itemExtraBody(it) {
+  return it && it.contents ? contentsHtml(it) : '';
+}
+function itemExtraHtml(it) {
+  const body = itemExtraBody(it);
+  return body ? `<div class="d-contents">${body}</div>` : '';
+}
+
+// Schwebendes Kästchen neben dem Feld unter der Maus (nur mit Maus, am Handy steht es im Detailbereich)
+const itemPeek = document.getElementById('itemPeek');
+let peekTarget = null; // { attr: 'slot' | 'wslot', n }
+function peekItem(t) {
+  if (!invData || !t) return null;
+  if (t.attr === 'wslot') return invData.window ? invData.window.slots[t.n] || null : null;
+  return invData.window ? null : invData.slots[t.n] || null;
+}
+function hidePeek() {
+  if (!itemPeek.hidden) itemPeek.hidden = true;
+}
+function showPeek() {
+  if (!peekTarget || touchInput() || !invData || invData.dialog) { hidePeek(); return; }
+  const el = invBody.querySelector(`.slot[data-${peekTarget.attr}="${Number(peekTarget.n)}"]`);
+  const it = peekItem(peekTarget);
+  const body = itemExtraBody(it);
+  if (!el || !body) { hidePeek(); return; }
+  const html = `<div class="peek-title">${escapeHtml(winItemName(it))}</div>${body}`;
+  if (itemPeek.innerHTML !== html) itemPeek.innerHTML = html;
+  itemPeek.hidden = false;
+  // rechts neben das Feld, sonst links davon - nie aus dem Bild
+  const r = el.getBoundingClientRect();
+  const pw = itemPeek.offsetWidth;
+  const ph = itemPeek.offsetHeight;
+  let left = r.right + 10;
+  if (left + pw > window.innerWidth - 8) left = r.left - pw - 10;
+  if (left < 8) left = Math.max(8, Math.min(window.innerWidth - pw - 8, r.left));
+  let top = r.top;
+  if (top + ph > window.innerHeight - 8) top = window.innerHeight - ph - 8;
+  if (top < 8) top = 8;
+  itemPeek.style.left = `${Math.round(left)}px`;
+  itemPeek.style.top = `${Math.round(top)}px`;
+}
+invBody.addEventListener('mouseover', (e) => {
+  const el = e.target.closest('.slot[data-slot], .slot[data-wslot]');
+  const t = el ? (el.dataset.wslot !== undefined ? { attr: 'wslot', n: Number(el.dataset.wslot) } : { attr: 'slot', n: Number(el.dataset.slot) }) : null;
+  if (!t) { peekTarget = null; hidePeek(); return; }
+  if (peekTarget && peekTarget.attr === t.attr && peekTarget.n === t.n) return;
+  peekTarget = t;
+  showPeek();
+});
+invBody.addEventListener('mouseleave', () => { peekTarget = null; hidePeek(); });
+window.addEventListener('scroll', () => { if (!itemPeek.hidden) showPeek(); }, { passive: true });
 
 function renderInvSlots() {
   const s = invData.slots;
@@ -3470,6 +3571,7 @@ function renderInvDetail() {
   invDetail.innerHTML = `
     <div class="d-name">${it.custom ? `„${escapeHtml(it.custom)}“ – ` : ''}${escapeHtml(it.label)}</div>
     ${it.enchants && it.enchants.length ? `<div class="d-ench">${it.enchants.map((e) => `<span class="${/curse/.test(e.name) ? 'curse' : ''}">${escapeHtml(e.label || e.name)}</span>`).join('')}</div>` : ''}
+    ${itemExtraHtml(it)}
     <div class="d-sub">${escapeHtml(sub.join(' · ') || ' ')}${invSelected === 0 ? ' · Ergebnis: auf einen Platz klicken, um es zu nehmen' : ' · Zum Verschieben auf einen anderen Platz klicken oder ziehen'}</div>
     <div class="d-actions">${actions.join('')}</div>`;
 }
@@ -3745,6 +3847,7 @@ function renderWinDetail() {
     if (it.enchants && it.enchants.length) html += `<div class="d-ench">${it.enchants.map((e) => `<span class="${/curse/.test(e.name) ? 'curse' : ''}">${escapeHtml(e.label || e.name)}</span>`).join('')}</div>`;
     const lore = (it.lore || []).map((l) => lineHtml(l)).filter((x) => x.trim());
     if (lore.length) html += `<div class="d-lore">${lore.map((x) => `<span>${x}</span>`).join('')}</div>`;
+    if (withButtons || touchInput()) html += itemExtraHtml(it);
   } else {
     html += '<div class="d-name">Leerer Platz</div>';
   }
