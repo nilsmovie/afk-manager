@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { Vec3 } = require('vec3');
+const koepfe = require('./koepfe');
 
 // ---------- Boot fahren ----------
 // Minecraft rechnet die Bootsfahrt beim Spieler (Client) aus und schickt dem Server nur die neue
@@ -485,6 +486,12 @@ function itemInfo(item, slot, registry, fmt, opts = {}) {
     edible: isConsumable(item.name, registry) || undefined,
     glint: hasGlint(item) || undefined,
   };
+  try {
+    const head = koepfe.headOf(item); // Spielerkopf: echter Skin statt Steve
+    if (head) info.head = head;
+  } catch (e) {
+    // ohne Kopf
+  }
   try {
     if (item.maxDurability) {
       const used = Number(item.durabilityUsed) || 0;

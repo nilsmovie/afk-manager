@@ -1,5 +1,21 @@
 # Änderungen
 
+## Echte Spielerköpfe im Inventar (Dezember 2026)
+
+- Neues Modul `koepfe.js`: `headOf(item)` liest die Komponente `profile` (vor 1.20.5 NBT
+  `SkullOwner`) → `{ tex }` (Skin-Hash aus der textures-Eigenschaft, nur Adressen von
+  textures.minecraft.net), sonst `{ uuid }` oder `{ name }`. `createHeads()` lädt Skins
+  (PNG 64x64/64x32, höchstens 64 KB) nach `item-icons/koepfe/<hash>.png`, schlägt UUID/Name bei
+  Mojang nach (gemerkt: 1 Tag, „gibt es nicht“ 1 Stunde, in `index.json`), begrenzt Anfragen
+  (60 Nachschlagen/120 Downloads pro Minute, sonst 503 + Retry-After), höchstens 3000 Dateien.
+- Server: `GET /api/head/:kind/:id` (tex/uuid/name, streng geprüft; nur angemeldet). `MC_HEADS=0`
+  schaltet es ab; `MC_HEAD_SKIN_URL`/`MC_HEAD_SESSION_URL`/`MC_HEAD_NAME_URL` nur für Tests.
+- Dashboard: Gesicht (8x8) samt Hut-Ebene per Canvas ausgeschnitten (alte Skins ohne
+  Durchsichtigkeit: Hut wie im Spiel ignoriert), bis dahin das normale Bild; 503 → bis zu
+  3 neue Versuche nach 20 s.
+- Tests: Szenario 55 mit lokalem Ersatz für Mojang und selbst erzeugten Bildern; Harness mit
+  `t.roh()` und `t.datei(name, 'buffer')`.
+
 ## Inhalt von Shulkerkisten und Bündeln im Inventar (Dezember 2026)
 
 - `ingame.js`: `itemInfo()` liefert für Shulkerkisten/Bündel `contents: { kind, size, items[, more] }`

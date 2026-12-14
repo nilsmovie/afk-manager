@@ -642,9 +642,14 @@ const t = {
     try { data = JSON.parse(text) } catch (_) { data = text }
     return { status: r.status, data }
   },
+  // rohe Antwort (z.B. für Bilder) mit Login-Keks
+  async roh (method, url, als = 'nils') {
+    if (!cookies[als]) await t.login(als)
+    return fetch(base + url, { method, headers: { cookie: cookies[als] || '' }, redirect: 'manual' })
+  },
   async liste (als = 'nils') { return (await t.api('GET', '/api/accounts', undefined, als)).data },
   async status (name, als = 'nils') { const a = (await t.liste(als)).find((x) => x.username === name); return a ? a.status : undefined },
-  datei: (name) => { try { return JSON.parse(fs.readFileSync(path.join(lauf, name), 'utf8')) } catch (_) { return null } },
+  datei: (name, art) => { try { const b = fs.readFileSync(path.join(lauf, name)); return art === 'buffer' ? b : JSON.parse(b.toString('utf8')) } catch (_) { return null } },
   logEnthaelt: (re) => logZeilen.some((z) => re.test(z)),
 }
 

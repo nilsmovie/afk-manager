@@ -1170,6 +1170,7 @@
   .slot.held { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent-strong) 70%, transparent); }
   .slot.drop-target { border-color: var(--accent-strong); border-style: dashed; }
   .slot img { width: 72%; height: 72%; object-fit: contain; image-rendering: pixelated; pointer-events: none; }
+  .slot img.head-img { width: 54%; height: 54%; border-radius: 1px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.45); }
   .slot .sym { font-size: 18px; line-height: 1; pointer-events: none; }
   .slot .ph { font-size: 15px; opacity: 0.28; pointer-events: none; filter: grayscale(1); }
   .slot .cnt {
@@ -3349,13 +3350,78 @@ function itemSymbol(n) {
   return '▪️';
 }
 
+// ---------- Echte Spielerköpfe ----------
+// Der Server holt den Skin (/api/head/...), hier wird das Gesicht samt Hut-Ebene ausgeschnitten
+// (8x8 Pixel) und als Bild gemerkt. Bis dahin: normales Kopf-Bild.
+const headImages = new Map(); // key -> { url } | { pending } | { fail } | { retryAt, tries }
+let headRedrawTimer = null;
+function headKey(h) {
+  if (!h || typeof h !== 'object') return null;
+  if (typeof h.tex === 'string' && /^[0-9a-f]{20,80}$/.test(h.tex)) return `tex/${h.tex}`;
+  if (typeof h.uuid === 'string' && /^[0-9a-f]{32}$/.test(h.uuid)) return `uuid/${h.uuid}`;
+  if (typeof h.name === 'string' && /^[A-Za-z0-9_]{1,16}$/.test(h.name)) return `name/${h.name}`;
+  return null;
+}
+function headRedraw() {
+  if (headRedrawTimer) return;
+  headRedrawTimer = setTimeout(() => {
+    headRedrawTimer = null;
+    if (invData) renderInventory();
+  }, 120);
+}
+function headFace(img) {
+  const c = document.createElement('canvas');
+  c.width = 8;
+  c.height = 8;
+  const ctx = c.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(img, 8, 8, 8, 8, 0, 0, 8, 8);
+  // Hut-Ebene: bei alten Skins ohne Durchsichtigkeit ignoriert (wie im Spiel)
+  const hat = document.createElement('canvas');
+  hat.width = 8;
+  hat.height = 8;
+  const hctx = hat.getContext('2d');
+  hctx.drawImage(img, 40, 8, 8, 8, 0, 0, 8, 8);
+  const px = hctx.getImageData(0, 0, 8, 8).data;
+  let seeThrough = false;
+  for (let i = 3; i < px.length; i += 4) if (px[i] < 255) { seeThrough = true; break; }
+  if (seeThrough) ctx.drawImage(hat, 0, 0);
+  return c.toDataURL('image/png');
+}
+function loadHead(key) {
+  const st = headImages.get(key);
+  if (st && (st.url || st.pending || st.fail || (st.retryAt && Date.now() < st.retryAt))) return;
+  const tries = st && st.tries ? st.tries : 0;
+  headImages.set(key, { pending: true, tries });
+  fetch(`/api/head/${key}`)
+    .then(async (res) => {
+      if (res.status === 503 && tries < 3) { headImages.set(key, { retryAt: Date.now() + 20000, tries: tries + 1 }); setTimeout(headRedraw, 20500); return; }
+      if (!res.ok) { headImages.set(key, { fail: true }); return; }
+      const url = URL.createObjectURL(await res.blob());
+      const img = new Image();
+      await new Promise((ok, bad) => { img.onload = ok; img.onerror = bad; img.src = url; });
+      headImages.set(key, { url: headFace(img) });
+      URL.revokeObjectURL(url);
+      headRedraw();
+    })
+    .catch(() => headImages.set(key, { fail: true }));
+}
+function headImg(it) {
+  const key = headKey(it && it.head);
+  if (!key) return '';
+  const st = headImages.get(key);
+  if (st && st.url) return `<img class="head-img" src="${escapeHtml(st.url)}" alt="" />`;
+  loadHead(key);
+  return '';
+}
+
 // Bild (oder Symbol), Anzahl und Haltbarkeit eines Items
 function slotInner(it) {
   if (!it) return '';
   const useImg = invData && invData.icons && !iconMissing.has(it.name);
-  let inner = useImg
+  let inner = headImg(it) || (useImg
     ? `<img src="/item-icons/${encodeURIComponent(it.name)}?v=${encodeURIComponent(invData.icons)}" alt="" data-name="${escapeHtml(it.name)}" loading="lazy" onerror="invIconFail(this)" />`
-    : `<span class="sym">${itemSymbol(it.name)}</span>`;
+    : `<span class="sym">${itemSymbol(it.name)}</span>`);
   if (it.count > 1) inner += `<span class="cnt">${escapeHtml(it.count)}</span>`;
   if (it.durability && it.durability.left < it.durability.max) {
     const pct = Math.max(0, Math.min(100, Math.round((it.durability.left / it.durability.max) * 100)));
