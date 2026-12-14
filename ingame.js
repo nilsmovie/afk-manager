@@ -480,7 +480,7 @@ function itemInfo(item, slot, registry, fmt, opts = {}) {
     label: germanName(item.name) || String(item.displayName || item.name || ''),
     custom: custom || undefined,
     customSegs: custom && customLine && customLine.segs ? customLine.segs : undefined,
-    lore: opts.nested ? undefined : readLore(item, fmt),
+    lore: readLore(item, fmt),
     count: Number(item.count) || 0,
     stackSize: Number(item.stackSize) || 64,
     enchants,

@@ -247,6 +247,10 @@ Gut zu wissen:
    Item antippen, dann steht der Inhalt unter dem Inventar. Geht im eigenen
    Inventar und in offenen Fenstern (Kisten, Menüs). Der Server schickt den
    Inhalt mit dem Item mit; eine leere Kiste zeigt "Leer".
+   Steht der Inhalt unter dem Inventar (Kiste ausgewählt bzw. angetippt),
+   lässt sich jedes Item darin antippen/anklicken: darunter stehen Name,
+   Anzahl, Haltbarkeit, Verzauberungen und Beschreibung (bei Karten das
+   Bild). Nochmal antippen schließt das wieder.
  - Karten: Mit der Maus über eine Karte fahren (am Handy antippen) zeigt ihr
    Bild wie im Spiel. Das Bild schickt Minecraft nur für Karten, die im
    Inventar des Accounts liegen - steht eine Karte nur in einer Kiste oder

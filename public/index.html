@@ -1299,6 +1299,12 @@
   .map-none { font-size: 12px; color: var(--text-sub); max-width: 260px; }
   .map-cap { font-size: 11.5px; color: var(--text-sub); }
   .inv-detail .d-contents { margin: 4px 0 8px; --peek-cell: 30px; }
+  .inv-detail .slot.mini[data-inner] { cursor: pointer; }
+  .inv-detail .slot.mini[data-inner]:hover { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+  .slot.mini.picked { border-color: var(--accent-strong); background: color-mix(in srgb, var(--accent) 22%, transparent); }
+  .peek-hint { font-size: 11.5px; color: var(--text-sub); margin-top: 4px; }
+  .peek-pick { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--border-row); border-radius: 8px; background: color-mix(in srgb, var(--text-main) 4%, transparent); }
+  .peek-pick .d-name { font-weight: 600; }
   .inv-detail .d-contents .peek-grid { max-width: 100%; }
   @media (max-width: 420px) { .inv-detail .d-contents { --peek-cell: 28px; } }
 
@@ -3599,9 +3605,13 @@ function renderInventory() {
 }
 
 // ---------- Inhalt von Shulkerkisten und Bündeln ----------
-function contentsHtml(it) {
+// opts.owner: Detailbereich ("s9" = Platz 9 im Inventar, "w4" = Platz 4 im Fenster) - dann lassen
+// sich die Items darin antippen; darunter stehen Name, Verzauberungen usw. des gewählten Items.
+function contentsHtml(it, opts = {}) {
   const c = it && it.contents;
   if (!c) return '';
+  const owner = opts.owner || null;
+  const picked = owner && innerPick && innerPick.owner === owner ? innerPick.slot : null;
   const items = Array.isArray(c.items) ? c.items : [];
   if (!items.length) return `<div class="peek-empty">${c.kind === 'bundle' ? 'Das Bündel ist leer.' : 'Leer'}</div>`;
   const bundle = c.kind === 'bundle';
@@ -3612,7 +3622,9 @@ function contentsHtml(it) {
   for (let i = 0; i < n; i++) {
     const x = bySlot.get(i);
     const ench = x && ((x.enchants && x.enchants.length) || x.glint) ? ' ench' : '';
-    cells += `<span class="slot mini${ench}"${x ? ` title="${escapeHtml(winTooltip(x))}"` : ''}>${x ? slotInner(x) : ''}</span>`;
+    const pick = x && owner ? ` data-inner="${i}" role="button" tabindex="0"` : '';
+    const sel = x && picked === i ? ' picked' : '';
+    cells += `<span class="slot mini${ench}${sel}"${pick}${x ? ` title="${escapeHtml(winTooltip(x))}"` : ''}>${x ? slotInner(x) : ''}</span>`;
   }
   // darunter zusammengezählt (gleiche Items = eine Zeile), damit man es auch ohne Bilder lesen kann
   const sum = new Map();
@@ -3623,7 +3635,26 @@ function contentsHtml(it) {
   const list = [...sum.entries()].sort((a, b) => b[1] - a[1]);
   const text = list.slice(0, 8).map(([k, v]) => `${escapeHtml(v)}× ${escapeHtml(k)}`).join(' · ') +
     (list.length > 8 ? ` · und ${list.length - 8} weitere` : '') + (c.more ? ` (+${escapeHtml(c.more)} weitere Plätze)` : '');
-  return `<div class="peek-grid" style="grid-template-columns:repeat(${cols}, var(--peek-cell))">${cells}</div><div class="peek-sum">${text}</div>`;
+  const pickedItem = picked !== null ? bySlot.get(picked) : null;
+  const more = owner
+    ? (pickedItem ? innerItemHtml(pickedItem) : '<div class="peek-hint">Item antippen bzw. anklicken für Name, Verzauberungen und Beschreibung.</div>')
+    : '';
+  return `<div class="peek-grid" style="grid-template-columns:repeat(${cols}, var(--peek-cell))">${cells}</div><div class="peek-sum">${text}</div>${more}`;
+}
+// Gewähltes Item in einer Shulkerkiste/einem Bündel
+let innerPick = null; // { owner, slot }
+function innerItemHtml(x) {
+  const name = x.custom ? (x.customSegs ? lineHtml({ text: x.custom, segs: x.customSegs }) : escapeHtml(winItemName(x))) : escapeHtml(x.label);
+  const sub = [];
+  if (x.count > 1) sub.push(`${x.count} Stück`);
+  if (x.durability) sub.push(`Haltbarkeit ${x.durability.left} / ${x.durability.max}`);
+  let html = `<div class="d-name">${name}${x.custom ? ` <small>(${escapeHtml(x.label)})</small>` : ''}</div>`;
+  if (sub.length) html += `<div class="d-sub">${escapeHtml(sub.join(' · '))}</div>`;
+  if (x.enchants && x.enchants.length) html += `<div class="d-ench">${x.enchants.map((e) => `<span class="${/curse/.test(e.name) ? 'curse' : ''}">${escapeHtml(e.label || e.name)}</span>`).join('')}</div>`;
+  const lore = (x.lore || []).map((l) => lineHtml(l)).filter((h) => h.trim());
+  if (lore.length) html += `<div class="d-lore">${lore.map((h) => `<span>${h}</span>`).join('')}</div>`;
+  html += mapHtml(x);
+  return `<div class="peek-pick">${html}</div>`;
 }
 // Karte: Bild vom Server (Minecraft schickt es, sobald die Karte im Inventar des Accounts liegt)
 function mapHtml(it) {
@@ -3636,12 +3667,12 @@ function mapHtml(it) {
   return `<div class="map-view">${pic}<div class="map-cap">Karte #${Number(m.id)}</div></div>`;
 }
 // Zusatz-Anzeige zu einem Item (Inhalt, Karte) - im Detailbereich und im schwebenden Kästchen
-function itemExtraBody(it) {
+function itemExtraBody(it, opts) {
   if (!it) return '';
-  return (it.contents ? contentsHtml(it) : '') + mapHtml(it);
+  return (it.contents ? contentsHtml(it, opts) : '') + mapHtml(it);
 }
-function itemExtraHtml(it) {
-  const body = itemExtraBody(it);
+function itemExtraHtml(it, opts) {
+  const body = itemExtraBody(it, opts);
   return body ? `<div class="d-contents">${body}</div>` : '';
 }
 
@@ -3687,6 +3718,25 @@ invBody.addEventListener('mouseover', (e) => {
   showPeek();
 });
 invBody.addEventListener('mouseleave', () => { peekTarget = null; hidePeek(); });
+// Item in einer Shulkerkiste antippen/anklicken: Details darunter (nochmal = zu)
+function innerPickFrom(el) {
+  const box = el.closest('.inv-detail');
+  if (!box) return;
+  const owner = box.id === 'winDetail' ? `w${winSelected !== null ? winSelected : winHover}` : `s${invSelected}`;
+  const slot = Number(el.dataset.inner);
+  innerPick = innerPick && innerPick.owner === owner && innerPick.slot === slot ? null : { owner, slot };
+  if (box.id === 'winDetail') renderWinDetail();
+  else renderInvDetail();
+}
+invBody.addEventListener('click', (e) => {
+  const el = e.target.closest('.slot.mini[data-inner]');
+  if (el && invBody.contains(el)) { e.stopPropagation(); innerPickFrom(el); }
+}, true);
+invBody.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const el = e.target.closest && e.target.closest('.slot.mini[data-inner]');
+  if (el) { e.preventDefault(); innerPickFrom(el); }
+});
 window.addEventListener('scroll', () => { if (!itemPeek.hidden) showPeek(); }, { passive: true });
 
 function renderInvSlots() {
@@ -3765,7 +3815,7 @@ function renderInvDetail() {
   invDetail.innerHTML = `
     <div class="d-name">${it.custom ? `„${escapeHtml(it.custom)}“ – ` : ''}${escapeHtml(it.label)}</div>
     ${it.enchants && it.enchants.length ? `<div class="d-ench">${it.enchants.map((e) => `<span class="${/curse/.test(e.name) ? 'curse' : ''}">${escapeHtml(e.label || e.name)}</span>`).join('')}</div>` : ''}
-    ${itemExtraHtml(it)}
+    ${itemExtraHtml(it, { owner: `s${invSelected}` })}
     <div class="d-sub">${escapeHtml(sub.join(' · ') || ' ')}${invSelected === 0 ? ' · Ergebnis: auf einen Platz klicken, um es zu nehmen' : ' · Zum Verschieben auf einen anderen Platz klicken oder ziehen'}</div>
     <div class="d-actions">${actions.join('')}</div>`;
 }
@@ -4041,7 +4091,7 @@ function renderWinDetail() {
     if (it.enchants && it.enchants.length) html += `<div class="d-ench">${it.enchants.map((e) => `<span class="${/curse/.test(e.name) ? 'curse' : ''}">${escapeHtml(e.label || e.name)}</span>`).join('')}</div>`;
     const lore = (it.lore || []).map((l) => lineHtml(l)).filter((x) => x.trim());
     if (lore.length) html += `<div class="d-lore">${lore.map((x) => `<span>${x}</span>`).join('')}</div>`;
-    if (withButtons || touchInput()) html += itemExtraHtml(it);
+    if (withButtons || touchInput()) html += itemExtraHtml(it, { owner: `w${slot}` });
   } else {
     html += '<div class="d-name">Leerer Platz</div>';
   }

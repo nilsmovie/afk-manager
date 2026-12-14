@@ -1,5 +1,14 @@
 # Änderungen
 
+## Items in Shulkerkisten antippen (Dezember 2026)
+
+- Im Detailbereich (Kiste ausgewählt bzw. am Handy angetippt) lassen sich die Items im Raster
+  antippen/anklicken (auch per Tastatur): darunter Name (mit Farben), Anzahl, Haltbarkeit,
+  Verzauberungen, Beschreibung und bei Karten das Bild. Die Auswahl bleibt beim Neuzeichnen
+  stehen; nochmal antippen schließt sie. Das schwebende Kästchen (Maus) bleibt reine Vorschau.
+- `itemInfo()`: Items in Shulkerkisten/Bündeln haben jetzt auch ihre Beschreibung (`lore`).
+- Szenario 54 erweitert (40 ok).
+
 ## Karten im Inventar (Dezember 2026)
 
 - Neues Modul `karten.js`: schreibt die `map`-Pakete pro Server und Karten-Nummer mit (ganz und
