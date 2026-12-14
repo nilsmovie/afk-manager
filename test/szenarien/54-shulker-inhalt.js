@@ -17,7 +17,7 @@ module.exports = {
     const boese = { type: 'string', value: '<img src=x onerror=window.__xss=1>' }
     const shulker = t.item('blue_shulker_box', 1, [{ type: 'container',
       data: { contents: [t.rohSlot('diamond', 12), t.rohSlot(), t.rohSlot('golden_apple', 3), t.rohSlot(), t.rohSlot('diamond', 5),
-        t.rohSlot('diamond_sword', 1, [{ type: 'enchantments', data: { enchantments: [{ id: reg.enchantmentsByName.sharpness.id, level: 5 }] } }, { type: 'custom_name', data: boese }])] } }])
+        t.rohSlot('diamond_sword', 1, [{ type: 'enchantments', data: { enchantments: [{ id: reg.enchantmentsByName.sharpness.id, level: 5 }] } }, { type: 'custom_name', data: boese }, { type: 'lore', data: [{ type: 'string', value: 'Uraltes Schwert' }] }])] } }])
     inv.slots[9] = shulker
     inv.slots[10] = t.item('shulker_box', 1)
     inv.slots[11] = t.item('bundle', 1, [{ type: 'bundle_contents', data: { contents: [t.rohSlot('stick', 5), t.rohSlot('string', 2)] } }])
@@ -30,7 +30,7 @@ module.exports = {
     t.chk('API: Plätze stimmen (0, 2, 4, 5)', c && c.items.map((x) => x.slot).join(',') === '0,2,4,5', c && c.items.map((x) => x.slot))
     t.chk('API: deutsche Namen und Anzahl', c && c.items[0].label === 'Diamant' && c.items[0].count === 12 && c.items[1].label === 'Goldener Apfel', c && c.items.slice(0, 2))
     t.chk('API: Verzauberung des Schwerts drin', c && c.items[3].enchants[0].name === 'sharpness')
-    t.chk('API: Items darin ohne eigene Beschreibung/Inhalt (klein halten)', c && c.items.every((x) => x.lore === undefined && x.contents === undefined))
+    t.chk('API: Items darin ohne eigenen Inhalt, aber mit Beschreibung', c && c.items.every((x) => x.contents === undefined) && c.items[3].lore && c.items[3].lore[0].text === 'Uraltes Schwert', c && c.items[3])
     t.chk('API: leere Shulkerkiste -> leer', JSON.stringify(r.data.slots[10].contents) === JSON.stringify({ kind: 'container', size: 27, items: [] }), r.data.slots[10].contents)
     t.chk('API: Bündel mit 2 Items', r.data.slots[11].contents && r.data.slots[11].contents.kind === 'bundle' && r.data.slots[11].contents.items.length === 2, r.data.slots[11].contents)
     t.chk('API: normales Item ohne Inhalt', r.data.slots[12].contents === undefined)
@@ -101,6 +101,20 @@ module.exports = {
     await p.click('#invBody .slot[data-slot="9"]')
     await p.waitForTimeout(300)
     t.chk('Ausgewählt: Inhalt im Detailbereich', (await p.$$('#invDetail .d-contents .slot.mini')).length === 27)
+    t.chk('Ausgewählt: Hinweis zum Antippen, nur belegte Plätze anklickbar', /antippen bzw\. anklicken/.test(await p.$eval('#invDetail', (el) => el.textContent)) && (await p.$$('#invDetail .slot.mini[data-inner]')).length === 4)
+    // Item in der Kiste anklicken -> Details
+    await p.click('#invDetail .slot.mini[data-inner="5"]')
+    let pick = await p.$eval('#invDetail', (el) => ({ text: (el.querySelector('.peek-pick') || {}).textContent || '', sel: el.querySelectorAll('.slot.mini.picked').length }))
+    t.chk('Schwert angeklickt: Name, Verzauberung, Beschreibung', /Sharpness V|Schärfe V/.test(pick.text) && /Uraltes Schwert/.test(pick.text) && /<img src=x/.test(pick.text) && pick.sel === 1, pick)
+    t.chk('... eingeschleustes HTML bleibt Text', await p.evaluate(() => !window.__xss && !document.querySelector('#invDetail img[src="x"]')))
+    t.chk('... Auswahl bleibt nach dem Neuzeichnen', await (async () => { inv.setzen(14, 'stick', 2); await neuLaden(p); return /Uraltes Schwert/.test(await p.$eval('#invDetail', (el) => el.textContent)) })())
+    t.chk('... Klick auf die Kiste wählt sie nicht ab (Klick bleibt in den Details)', (await p.$$('#invDetail .d-contents')).length === 1)
+    await p.click('#invDetail .slot.mini[data-inner="0"]')
+    pick = await p.$eval('#invDetail .peek-pick', (el) => el.textContent)
+    t.chk('Anderes Item: Diamant, 12 Stück', /Diamant/.test(pick) && /12 Stück/.test(pick), pick)
+    await p.click('#invDetail .slot.mini[data-inner="0"]')
+    t.chk('Nochmal anklicken: Details zu', (await p.$$('#invDetail .peek-pick')).length === 0)
+    if (shot) { await p.click('#invDetail .slot.mini[data-inner="5"]'); await (await p.$('#invCard')).screenshot({ path: `${shot}/shulker-item-details.png` }) }
     await p.click('#invBody .slot[data-slot="9"]') // abwählen (Klick auf denselben Platz)
     // Offenes Fenster (Kiste mit Shulker darin)
     b.fensterOeffnen('minecraft:generic_9x3', { text: 'Kiste' }, { 4: shulker })
@@ -125,6 +139,9 @@ module.exports = {
     await p.waitForTimeout(400)
     t.chk('Handy: Antippen zeigt den Inhalt im Detailbereich', (await p.$$('#invDetail .d-contents .slot.mini')).length === 27 && /17× Diamant/.test(await p.$eval('#invDetail', (el) => el.textContent)))
     t.chk('Handy: kein schwebendes Kästchen', (await peek(p)).hidden)
+    await p.tap('#invDetail .slot.mini[data-inner="2"]')
+    t.chk('Handy: Item antippen zeigt Details (Goldener Apfel, 3 Stück)', /Goldener Apfel/.test(await p.$eval('#invDetail .peek-pick', (el) => el.textContent)) && /3 Stück/.test(await p.$eval('#invDetail .peek-pick', (el) => el.textContent)))
+    t.chk('Handy: Kiste bleibt ausgewählt', (await p.$$('#invBody .slot[data-slot="9"].selected')).length === 1)
     const breit = await p.evaluate(() => document.scrollingElement.scrollWidth - window.innerWidth)
     t.chk('Handy: nichts ragt seitlich heraus', breit <= 0, breit)
     const drin = await p.evaluate(() => { const d = document.querySelector('#invDetail .d-contents .peek-grid').getBoundingClientRect(); const c = document.getElementById('invCard').getBoundingClientRect(); return d.left >= c.left && d.right <= c.right })
