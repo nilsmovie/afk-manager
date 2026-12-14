@@ -3244,7 +3244,7 @@ function pushChatSeg(out, text, style) {
   const t = text.slice(0, CHAT_TEXT_MAX - out.total);
   out.total += t.length;
   const last = out.segs[out.segs.length - 1];
-  const same = last && last.c === style.c && !!last.b === !!style.b && !!last.i === !!style.i && !!last.u === !!style.u && !!last.s === !!style.s;
+  const same = last && last.c === style.c && !!last.b === !!style.b && !!last.i === !!style.i && !!last.u === !!style.u && !!last.s === !!style.s && last.h === style.h;
   if (same) { last.t += t; return; }
   if (out.segs.length >= CHAT_SEGMENTS_MAX) return;
   const seg = { t };
@@ -3253,7 +3253,87 @@ function pushChatSeg(out, text, style) {
   if (style.i) seg.i = 1;
   if (style.u) seg.u = 1;
   if (style.s) seg.s = 1;
+  if (style.h !== undefined) seg.h = style.h; // Nummer des Popups (out.hovers)
   out.segs.push(seg);
+}
+
+// ---------- Popups im Chat (Hover-Text wie im Spiel beim Draufzeigen) ----------
+// Bis 1.21.4 "hoverEvent" ({ action, contents } bzw. alt { action, value }), ab 1.21.5 "hover_event"
+// ({ action: 'show_text', value } / { action: 'show_item', id, count, components } /
+// { action: 'show_entity', id, uuid, name }). prismarine-chat behaelt die Rohdaten in .json.
+const CHAT_HOVERS_MAX = 24;
+const CHAT_HOVER_TEXT_MAX = 700;
+const CHAT_HOVER_LORE_MAX = 10;
+function rawHover(node) {
+  const j = node && node.json && typeof node.json === 'object' ? node.json : node;
+  const h = (j && (j.hover_event || j.hoverEvent)) || null;
+  return h && typeof h === 'object' && typeof h.action === 'string' ? h : null;
+}
+function hoverSegs(component, lang) {
+  if (component === undefined || component === null) return null;
+  const out = { segs: [], total: CHAT_TEXT_MAX - CHAT_HOVER_TEXT_MAX, noHover: true };
+  walkChatNode(component, {}, out, lang, 0);
+  return out.segs.length ? out.segs : null;
+}
+function hoverItemName(id) {
+  const n = typeof id === 'string' ? id.replace(/^minecraft:/, '') : '';
+  return /^[a-z0-9_.\-/]{1,64}$/.test(n) ? n : null;
+}
+function hoverLabel(lang, kind, name) {
+  if (!name) return null;
+  const keys = kind === 'entity' ? [`entity.minecraft.${name}`] : [`item.minecraft.${name}`, `block.minecraft.${name}`];
+  for (const k of keys) if (lang && typeof lang[k] === 'string') return lang[k];
+  return name.replace(/_/g, ' ');
+}
+function parseHover(h, lang) {
+  const action = h.action;
+  if (action === 'show_text') {
+    const segs = hoverSegs(h.contents !== undefined ? h.contents : h.value, lang);
+    return segs ? { k: 'text', segs } : null;
+  }
+  if (action === 'show_item') {
+    const d = h.contents && typeof h.contents === 'object' ? h.contents : h;
+    const name = hoverItemName(d.id);
+    if (!name) return null;
+    const out = { k: 'item', id: name, label: hoverLabel(lang, 'item', name) };
+    const count = Number(d.count !== undefined ? d.count : d.Count);
+    if (Number.isInteger(count) && count > 1 && count <= 99) out.count = count;
+    const comps = d.components && typeof d.components === 'object' ? d.components : null;
+    if (comps) {
+      const nm = comps['minecraft:custom_name'] !== undefined ? comps['minecraft:custom_name'] : comps.custom_name;
+      const nameSegs = hoverSegs(nm, lang);
+      if (nameSegs) out.name = nameSegs;
+      const lore = comps['minecraft:lore'] || comps.lore;
+      if (Array.isArray(lore)) {
+        const lines = lore.slice(0, CHAT_HOVER_LORE_MAX).map((l) => hoverSegs(l, lang) || [{ t: '' }]);
+        if (lines.length) out.lore = lines;
+      }
+    }
+    return out;
+  }
+  if (action === 'show_entity') {
+    const d = h.contents && typeof h.contents === 'object' ? h.contents : h;
+    // ab 1.21.5: id = Art, uuid = UUID; vorher: type = Art, id = UUID
+    const type = hoverItemName(d.uuid !== undefined ? d.id : d.type);
+    const rawId = d.uuid !== undefined ? d.uuid : d.id;
+    const out = { k: 'entity' };
+    if (type) { out.type = type; out.label = hoverLabel(lang, 'entity', type); }
+    const nameSegs = hoverSegs(d.name, lang);
+    if (nameSegs) out.name = nameSegs;
+    if (typeof rawId === 'string' && /^[0-9a-fA-F-]{32,36}$/.test(rawId)) out.uuid = rawId.toLowerCase();
+    return out.type || out.name ? out : null;
+  }
+  return null;
+}
+function registerHover(out, node, lang) {
+  if (out.noHover || !out.hovers || out.hovers.length >= CHAT_HOVERS_MAX) return undefined;
+  const h = rawHover(node);
+  if (!h) return undefined;
+  let parsed = null;
+  try { parsed = parseHover(h, lang); } catch (e) { parsed = null; }
+  if (!parsed) return undefined;
+  out.hovers.push(parsed);
+  return out.hovers.length - 1;
 }
 
 // Text mit §-Codes (gelten bis zum Ende dieses Textteils, §r = zurueck zum Stil des Teils)
@@ -3270,7 +3350,7 @@ function pushLegacyText(out, text, base) {
       let skip = 1;
       if (code === '#' && /^[0-9a-fA-F]{6}$/.test(hex)) { next = { c: `#${hex.toUpperCase()}` }; skip = 7; }
       else if (code === 'x' && /^(§[0-9a-fA-F]){6}$/.test(bungee)) { next = { c: `#${bungee.replace(/§/g, '').toUpperCase()}` }; skip = 13; }
-      else if (MC_COLOR_CODES[code]) next = { c: MC_COLOR_CODES[code] }; // Farbe setzt Formate zurueck
+      else if (MC_COLOR_CODES[code]) next = { c: MC_COLOR_CODES[code], h: base.h }; // Farbe setzt Formate zurueck (das Popup bleibt)
       else if (code === 'r') next = { ...base };
       else if (code === 'l') next = { ...style, b: true };
       else if (code === 'o') next = { ...style, i: true };
@@ -3299,18 +3379,25 @@ function walkChatNode(node, parent, out, lang, depth) {
   if (node === undefined || node === null || depth > 24 || out.total >= CHAT_TEXT_MAX) return;
   if (typeof node === 'string' || typeof node === 'number') { pushLegacyText(out, String(node), parent); return; }
   if (typeof node !== 'object') return;
+  // Liste von Teilen (z.B. als Popup-Text): der Reihe nach, im Stil des Eltern-Teils
+  if (Array.isArray(node)) {
+    for (const part of node.slice(0, 200)) walkChatNode(part, parent, out, lang, depth + 1);
+    return;
+  }
   let c = parent.c;
   if (typeof node.color === 'string') {
     if (/^#[0-9a-fA-F]{6}$/.test(node.color)) c = node.color.toUpperCase();
     else if (MC_COLOR_NAMES[node.color]) c = MC_COLOR_NAMES[node.color];
     else if (node.color === 'reset') c = undefined;
   }
+  const ownHover = registerHover(out, node, lang);
   const style = {
     c,
     b: chatFlag(node.bold, parent.b),
     i: chatFlag(node.italic, parent.i),
     u: chatFlag(node.underlined, parent.u),
     s: chatFlag(node.strikethrough, parent.s),
+    h: ownHover !== undefined ? ownHover : parent.h, // Popup gilt auch fuer die Teile darin
   };
   if (typeof node.text === 'string' || typeof node.text === 'number') {
     pushLegacyText(out, String(node.text), style);
@@ -3346,9 +3433,19 @@ function walkChatNode(node, parent, out, lang, depth) {
 // Farbige Stuecke einer Chatnachricht - oder null, wenn nichts farbig/formatiert ist
 function chatSegments(jsonMsg, lang) {
   try {
-    const out = { segs: [], total: 0 };
+    const out = { segs: [], total: 0, hovers: [] };
     walkChatNode(jsonMsg, {}, out, lang, 0);
-    return out.segs.some((x) => x.c || x.b || x.i || x.u || x.s) ? out.segs : null;
+    // Popups: beim ersten Stueck steht der Inhalt, weitere Stuecke desselben Popups verweisen mit
+    // ihrer Nummer darauf (h: Zahl = Stelle des ersten Stuecks)
+    const firstAt = new Map();
+    out.segs.forEach((seg, idx) => {
+      if (seg.h === undefined) return;
+      const hv = out.hovers[seg.h];
+      if (!hv) { delete seg.h; return; }
+      if (firstAt.has(seg.h)) seg.h = firstAt.get(seg.h);
+      else { firstAt.set(seg.h, idx); seg.h = hv; }
+    });
+    return out.segs.some((x) => x.c || x.b || x.i || x.u || x.s || x.h !== undefined) ? out.segs : null;
   } catch (e) {
     return null;
   }

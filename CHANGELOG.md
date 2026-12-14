@@ -1,5 +1,20 @@
 # Änderungen
 
+## Popups im Chat (Dezember 2026)
+
+- `walkChatNode` nimmt Hover-Ereignisse mit: `hoverEvent` (bis 1.21.4, `contents` oder alt `value`)
+  und `hover_event` (ab 1.21.5, `value`/`id`/`uuid`/`components`) – aus den Rohdaten der
+  prismarine-chat-Nachricht (`.json`), weil prismarine-chat `hover_event` nicht übernimmt. Arten:
+  Text (`{ k: 'text', segs }`), Item (`{ k: 'item', id, label, count, name, lore }`), Wesen
+  (`{ k: 'entity', type, label, name, uuid }`). Teile erben das Popup ihres Eltern-Teils.
+- In den Chat-Stücken steht das Popup beim ersten Stück (`h: {...}`), weitere Stücke desselben
+  Popups verweisen mit `h: <Nummer des ersten Stücks>`. Grenzen: 24 Popups pro Nachricht, 700
+  Zeichen Text, 10 Zeilen Beschreibung, kein Popup im Popup.
+- Listen von Teilen (z.B. Popup-Text als Liste) werden jetzt überall gelesen.
+- Dashboard: gepunktet unterstrichen; Maus zeigt das Popup, Klick/Antippen hält es offen, woanders
+  klicken oder scrollen schließt. Dunkles Kästchen wie im Spiel, Farben aus dem Spiel.
+- Tests: Szenario 56 mit echten prismarine-chat-Nachrichten in beiden Formaten.
+
 ## Echte Spielerköpfe im Inventar (Dezember 2026)
 
 - Neues Modul `koepfe.js`: `headOf(item)` liest die Komponente `profile` (vor 1.20.5 NBT
