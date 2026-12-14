@@ -19,6 +19,9 @@ const javaEntlastung = require('./java-entlastung');
 const dialoge = require('./dialoge');
 const { createStatusMessage } = require('./discord-status');
 const koepfe = require('./koepfe');
+const karten = require('./karten');
+// Bilder der Karten pro Server (Minecraft schickt sie, sobald eine Karte im Inventar liegt)
+const mapStore = karten.createMapStore();
 
 // bedrock-protocol: optional, nur geladen wenn verfuegbar.
 // Wird mit "npm install" automatisch mitinstalliert.
@@ -3572,6 +3575,7 @@ function startBot(username) {
   }, Math.min(15000, JAVA_CONNECT_GUARD_MS / 4));
   // Dialoge vom Server (eigene Fenster mit Text, Eingaben und Knoepfen, ab 1.21.6) fuers Dashboard
   dialoge.trackDialogs(bot, { onLog: (m) => console.log(`[${username}] [Dialog] ${m}`) });
+  mapStore.track(bot, () => connServerId(username));
   // Wer kommt neu in die Spielerliste? (fuer die Pruefung vor dem Reconnect anderer Accounts)
   if (ELSEWHERE_TABLIST) {
     bot.on('playerJoined', (player) => {
@@ -5457,10 +5461,36 @@ app.get('/api/inventory/:username', requireAccountAccess, (req, res) => {
     const fmt = windowTitleFor(bot);
     const snap = ingame.inventorySnapshot(bot, { formatTitle: fmt });
     snap.dialog = dialoge.dialogSnapshot(bot, fmt);
+    addMapVersions(snap, connServerId(req.params.username));
     res.json(snap);
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
+});
+
+// Karten im Inventar: Stand des Bildes dazuschreiben (0 = noch nicht bekannt). Ändert sich das Bild,
+// ändert sich der Stand - das Dashboard lädt es dann neu.
+function addMapVersions(snap, serverId) {
+  const visit = (it) => {
+    if (!it) return;
+    if (it.map && Number.isInteger(it.map.id)) it.map.v = mapStore.version(serverId, it.map.id);
+    if (it.contents && Array.isArray(it.contents.items)) it.contents.items.forEach(visit);
+  };
+  (snap.slots || []).forEach(visit);
+  visit(snap.cursor);
+  if (snap.window) {
+    (snap.window.slots || []).forEach(visit);
+    visit(snap.window.cursor);
+  }
+}
+app.get('/api/inventory/:username/map/:id', requireAccountAccess, (req, res) => {
+  const id = Number(req.params.id);
+  if (!/^\d{1,10}$/.test(String(req.params.id)) || !Number.isInteger(id) || id > 0x7fffffff) return res.status(400).end();
+  const png = mapStore.png(connServerId(req.params.username), id);
+  if (!png) return res.status(404).end();
+  res.set('Cache-Control', 'private, max-age=600');
+  res.type('png');
+  res.send(png);
 });
 
 // ---------- Dialoge vom Server (siehe dialoge.js) ----------

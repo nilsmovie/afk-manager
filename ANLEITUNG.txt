@@ -247,6 +247,12 @@ Gut zu wissen:
    Item antippen, dann steht der Inhalt unter dem Inventar. Geht im eigenen
    Inventar und in offenen Fenstern (Kisten, Menüs). Der Server schickt den
    Inhalt mit dem Item mit; eine leere Kiste zeigt "Leer".
+ - Karten: Mit der Maus über eine Karte fahren (am Handy antippen) zeigt ihr
+   Bild wie im Spiel. Das Bild schickt Minecraft nur für Karten, die im
+   Inventar des Accounts liegen - steht eine Karte nur in einer Kiste oder
+   einem Menü, steht dort "Das Bild dieser Karte kennt der Manager noch
+   nicht", bis sie einmal im Inventar war. Nach einem Neustart des Managers
+   kommen die Bilder beim Einloggen neu.
  - Spielerköpfe zeigen das echte Gesicht (mit Hut-Ebene) statt des
    Standard-Kopfs - im Inventar, in Kisten und in Menüs von Plugins. Den
    Skin holt der Manager von Mojang (textures.minecraft.net; steht im Kopf
