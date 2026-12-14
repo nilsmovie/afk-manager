@@ -1,5 +1,18 @@
 # Änderungen
 
+## Karten im Inventar (Dezember 2026)
+
+- Neues Modul `karten.js`: schreibt die `map`-Pakete pro Server und Karten-Nummer mit (ganz und
+  in Teilen, geprüfte Grenzen; nur Markierungen ändern nichts; höchstens 300 Karten pro Server),
+  Farbtabelle der Karten (62 Grundfarben × 4 Helligkeiten, Minecraft-Wiki) und eigener
+  PNG-Schreiber (128x128 RGBA). `mapIdOf(item)`: Komponente `map_id`, vorher NBT `map`.
+- Inventar: Karten haben `map: { id, v }` – `v` ist der Stand des Bildes (0 = noch nicht bekannt),
+  auch in Fenstern und in Shulkerkisten. Route `GET /api/inventory/:username/map/:id` (gleiche
+  Rechte wie das Inventar).
+- Dashboard: Bild auf „Papier“ im schwebenden Kästchen bzw. im Detailbereich; ändert sich das
+  Bild, lädt es neu (Stand in der Adresse). Unbekannt → Hinweis.
+- Tests: Szenario 57 (Farben aus dem PNG nachgerechnet, Teil-Updates, kaputte Pakete, Rechte).
+
 ## Popups im Chat (Dezember 2026)
 
 - `walkChatNode` nimmt Hover-Ereignisse mit: `hoverEvent` (bis 1.21.4, `contents` oder alt `value`)

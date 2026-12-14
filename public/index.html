@@ -1289,6 +1289,15 @@
   .slot.mini .sym { font-size: 14px; }
   .peek-sum { font-size: 11.5px; color: var(--text-sub); margin-top: 6px; max-width: 320px; line-height: 1.35; }
   .peek-empty { font-size: 12px; color: var(--text-sub); }
+  /* Karten: Bild auf Papier wie im Spiel */
+  .map-view { display: inline-flex; flex-direction: column; gap: 4px; }
+  .map-img {
+    width: 192px; height: 192px; max-width: 100%; aspect-ratio: 1 / 1; height: auto;
+    image-rendering: pixelated; background: #d9c7a0; border: 6px solid #c2a877; border-radius: 3px;
+  }
+  .inv-detail .map-img { width: 256px; }
+  .map-none { font-size: 12px; color: var(--text-sub); max-width: 260px; }
+  .map-cap { font-size: 11.5px; color: var(--text-sub); }
   .inv-detail .d-contents { margin: 4px 0 8px; --peek-cell: 30px; }
   .inv-detail .d-contents .peek-grid { max-width: 100%; }
   @media (max-width: 420px) { .inv-detail .d-contents { --peek-cell: 28px; } }
@@ -3616,9 +3625,20 @@ function contentsHtml(it) {
     (list.length > 8 ? ` · und ${list.length - 8} weitere` : '') + (c.more ? ` (+${escapeHtml(c.more)} weitere Plätze)` : '');
   return `<div class="peek-grid" style="grid-template-columns:repeat(${cols}, var(--peek-cell))">${cells}</div><div class="peek-sum">${text}</div>`;
 }
-// Zusatz-Anzeige zu einem Item (Inhalt) - im Detailbereich und im schwebenden Kästchen
+// Karte: Bild vom Server (Minecraft schickt es, sobald die Karte im Inventar des Accounts liegt)
+function mapHtml(it) {
+  const m = it && it.map;
+  if (!m || !Number.isInteger(m.id)) return '';
+  const key = invAccountSelect.value;
+  const pic = m.v && key
+    ? `<img class="map-img" src="/api/inventory/${encodeURIComponent(key)}/map/${Number(m.id)}?v=${Number(m.v)}" alt="Karte #${Number(m.id)}" />`
+    : '<div class="map-none">Das Bild dieser Karte kennt der Manager noch nicht – Minecraft schickt es erst, wenn die Karte im Inventar des Accounts liegt.</div>';
+  return `<div class="map-view">${pic}<div class="map-cap">Karte #${Number(m.id)}</div></div>`;
+}
+// Zusatz-Anzeige zu einem Item (Inhalt, Karte) - im Detailbereich und im schwebenden Kästchen
 function itemExtraBody(it) {
-  return it && it.contents ? contentsHtml(it) : '';
+  if (!it) return '';
+  return (it.contents ? contentsHtml(it) : '') + mapHtml(it);
 }
 function itemExtraHtml(it) {
   const body = itemExtraBody(it);

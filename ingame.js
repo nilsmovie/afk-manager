@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { Vec3 } = require('vec3');
 const koepfe = require('./koepfe');
+const karten = require('./karten');
 
 // ---------- Boot fahren ----------
 // Minecraft rechnet die Bootsfahrt beim Spieler (Client) aus und schickt dem Server nur die neue
@@ -491,6 +492,12 @@ function itemInfo(item, slot, registry, fmt, opts = {}) {
     if (head) info.head = head;
   } catch (e) {
     // ohne Kopf
+  }
+  try {
+    const mapId = karten.mapIdOf(item); // Karte: Bild kommt vom Server (siehe karten.js)
+    if (mapId !== undefined) info.map = { id: mapId };
+  } catch (e) {
+    // ohne Karte
   }
   try {
     if (item.maxDurability) {
