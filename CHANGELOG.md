@@ -1,5 +1,15 @@
 # Änderungen
 
+## Chat-Popups: alle Zeilen wie im Spiel (Dezember 2026)
+
+- Ab 1.21.5 (NBT) kommt Text ohne eigenen Stil in einer gemischten Liste als `{ "": "..." }`.
+  `walkChatNode` liest das jetzt (vorher fehlten z.B. in den Stats auf ClashSMP Überschrift,
+  „Rang:“, „Geld:“ und die Zeilenumbrüche – nur die farbigen Werte standen in einer Zeile).
+- Popup wie im Spiel: Rahmen mit Verlauf (Lila → Dunkellila), Schatten unter der Schrift, etwas
+  größere Schrift und Zeilenabstand, Breite nach Inhalt. Zeichen aus eigenen Schriften des
+  Servers (privater Unicode-Bereich) werden weggelassen statt als Kästchen gezeigt.
+- Szenario 56 um ein Stats-Popup wie auf ClashSMP erweitert (31 ok).
+
 ## Items in Shulkerkisten antippen (Dezember 2026)
 
 - Im Detailbereich (Kiste ausgewählt bzw. am Handy angetippt) lassen sich die Items im Raster

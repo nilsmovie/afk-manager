@@ -796,12 +796,19 @@
   .chat-line { margin-bottom: 5px; }
   /* Stellen mit Popup (wie im Spiel beim Draufzeigen): gepunktet unterstrichen */
   .chat-hov { text-decoration-line: underline; text-decoration-style: dotted; text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: help; }
+  /* wie im Spiel: fast schwarzes Lila, Rahmen mit Verlauf von Lila nach Dunkellila, Schatten unter der Schrift */
   .chat-hover {
     position: fixed; z-index: 70; pointer-events: none;
-    max-width: min(380px, calc(100vw - 16px));
-    background: rgba(16, 0, 16, 0.96); border: 2px solid #2a0a5e; border-radius: 4px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); padding: 6px 9px;
-    color: #fff; font-size: 13px; line-height: 1.45; white-space: pre-wrap; word-break: break-word;
+    width: max-content; max-width: min(420px, calc(100vw - 16px));
+    border: 2px solid transparent; border-radius: 3px;
+    background:
+      linear-gradient(rgba(16, 0, 16, 0.95), rgba(16, 0, 16, 0.95)) padding-box,
+      linear-gradient(to bottom, rgba(80, 0, 255, 0.55), rgba(40, 0, 127, 0.55)) border-box;
+    box-shadow: 0 0 0 1px rgba(16, 0, 16, 0.95), 0 10px 26px rgba(0, 0, 0, 0.45);
+    padding: 7px 11px 8px;
+    color: #fff; font-size: 14px; line-height: 1.6; letter-spacing: 0.01em;
+    text-shadow: 0.1em 0.1em 0 rgba(0, 0, 0, 0.6);
+    white-space: pre-wrap; word-break: break-word;
   }
   .chat-hover[hidden] { display: none; }
   .chat-hover .hv-head { display: flex; align-items: center; gap: 6px; font-weight: 600; }
@@ -3161,7 +3168,8 @@ function hoverSegsHtml(segs, base) {
     if (x.i) css.push('font-style:italic');
     const deco = [x.u ? 'underline' : '', x.s ? 'line-through' : ''].filter(Boolean).join(' ');
     if (deco) css.push(`text-decoration:${deco}`);
-    return `<span${css.length ? ` style="${css.join(';')}"` : ''}>${escapeHtml(String(x.t || ''))}</span>`;
+    // Zeichen aus eigenen Schriften des Servers (Ressourcenpaket, z.B. Symbole) gibt es hier nicht
+    return `<span${css.length ? ` style="${css.join(';')}"` : ''}>${escapeHtml(stripPua(String(x.t || '')))}</span>`;
   }).join('');
 }
 function chatHoverHtml(h) {
