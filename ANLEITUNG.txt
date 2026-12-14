@@ -240,6 +240,13 @@ Gut zu wissen:
    Item antippen, dann steht der Inhalt unter dem Inventar. Geht im eigenen
    Inventar und in offenen Fenstern (Kisten, Menüs). Der Server schickt den
    Inhalt mit dem Item mit; eine leere Kiste zeigt "Leer".
+ - Spielerköpfe zeigen das echte Gesicht (mit Hut-Ebene) statt des
+   Standard-Kopfs - im Inventar, in Kisten und in Menüs von Plugins. Den
+   Skin holt der Manager von Mojang (textures.minecraft.net; steht im Kopf
+   nur ein Spielername, schlägt er ihn bei Mojang nach) und speichert ihn im
+   Ordner item-icons/koepfe zwischen. Klappt das nicht (kein Internet,
+   Spieler gibt es nicht), bleibt das normale Kopf-Bild. Abschalten:
+   MC_HEADS=0 in der .env.
  - Rechtsklick auf einen Stapel nimmt wie im Spiel die Hälfte an die Maus
    (am Handy: Item antippen, "Hälfte nehmen"). Danach legt ein Linksklick
    alles ab, ein Rechtsklick eins. "Zurücklegen" legt es wieder ins Inventar.

@@ -18,6 +18,7 @@ const cpuProfil = require('./cpu-profil');
 const javaEntlastung = require('./java-entlastung');
 const dialoge = require('./dialoge');
 const { createStatusMessage } = require('./discord-status');
+const koepfe = require('./koepfe');
 
 // bedrock-protocol: optional, nur geladen wenn verfuegbar.
 // Wird mit "npm install" automatisch mitinstalliert.
@@ -5564,6 +5565,39 @@ app.post('/api/inventory/:username/craft', requireAccountAccess, async (req, res
     res.json(r);
   } catch (e) {
     res.status(400).json({ error: e.message });
+  }
+});
+
+// Echte Spielerkoepfe: Skin von Mojang (zwischengespeichert in item-icons/koepfe, nicht im Repo).
+// MC_HEADS=0 schaltet das Nachladen ab (dann ueberall das normale Kopf-Bild).
+const heads = process.env.MC_HEADS === '0' ? null : koepfe.createHeads({
+  dir: path.join(__dirname, 'item-icons', 'koepfe'),
+  // nur fuer Tests oder einen eigenen Spiegel
+  skinBase: process.env.MC_HEAD_SKIN_URL || undefined,
+  sessionBase: process.env.MC_HEAD_SESSION_URL || undefined,
+  nameBase: process.env.MC_HEAD_NAME_URL || undefined,
+});
+app.get('/api/head/:kind/:id', async (req, res) => {
+  const kind = String(req.params.kind || '');
+  const raw = String(req.params.id || '').replace(/\.png$/, '');
+  let id = null;
+  if (kind === 'tex') id = koepfe.HASH_RE.test(raw.toLowerCase()) ? raw.toLowerCase() : null;
+  else if (kind === 'uuid') id = koepfe.normUuid(raw);
+  else if (kind === 'name') id = koepfe.NAME_RE.test(raw) ? raw : null;
+  if (!id) return res.status(400).end();
+  if (!heads) return res.status(404).end();
+  try {
+    const file = await heads.resolve(kind, id);
+    if (!file) return res.status(404).end();
+    res.set('Cache-Control', 'private, max-age=86400');
+    res.type('png');
+    res.sendFile(file);
+  } catch (e) {
+    if (e && e.busy) {
+      res.set('Retry-After', '20');
+      return res.status(503).end();
+    }
+    res.status(404).end();
   }
 });
 
