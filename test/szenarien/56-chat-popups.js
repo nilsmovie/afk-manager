@@ -31,6 +31,17 @@ module.exports = {
       { text: '[Brot]', hoverEvent: { action: 'show_item', contents: { id: 'minecraft:bread', count: 5 } } },
       { text: ' Zombie', hoverEvent: { action: 'show_entity', contents: { type: 'minecraft:zombie', id: '11111111-2222-3333-4444-555555555555' } } },
     ] })
+    // Wie auf ClashSMP (Stats am Namen, ab 1.21.5 als NBT): Text ohne eigenen Stil in einer gemischten
+    // Liste kommt als { "": "..." }, Symbole aus der eigenen Schrift des Servers als Zeichen im privaten Bereich
+    sag('Matsch: hi', { text: '', extra: [
+      { text: 'Matsch', hover_event: { action: 'show_text', value: { text: '', extra: [
+        { '': "MrMatschbirne's Stats\n" },
+        { text: '\uE001', color: 'light_purple', font: 'clash:icons' }, { '': ' Rang: ' }, { text: '[Spieler]', color: 'gray' }, { '': '\n' },
+        { text: '\uE002', color: 'green', font: 'clash:icons' }, { '': ' Geld: ' }, { text: '$113.43M', color: 'green' }, { '': '\n' },
+        { text: '\uE003', color: 'red', font: 'clash:icons' }, { '': ' Kills: ' }, { text: '224', color: 'red' },
+      ] } } },
+      { text: ': hi' },
+    ] })
     // Sicherheit: HTML im Popup, kaputte Farbe, Popup im Popup wird nicht verschachtelt
     sag('böse', { text: 'böse', hoverEvent: { action: 'show_text', contents: { text: '<img src=x onerror=window.__xss=1>', color: 'red;background:url(x)', hoverEvent: { action: 'show_text', contents: 'innen' } } } })
     // ohne Popup und ohne Farbe: keine Stücke (wie bisher)
@@ -60,6 +71,10 @@ module.exports = {
     t.chk('bis 1.21.4: Item mit Anzahl', brot && brot.h && brot.h.k === 'item' && brot.h.id === 'bread' && brot.h.count === 5, brot && brot.h)
     const zombie = alt && alt.segs.find((x) => x.t === ' Zombie')
     t.chk('bis 1.21.4: Wesen mit Art und UUID', zombie && zombie.h && zombie.h.k === 'entity' && zombie.h.type === 'zombie' && zombie.h.uuid === '11111111-2222-3333-4444-555555555555', zombie && zombie.h)
+    const matsch = find(/^Matsch: hi$/)
+    const mh = matsch && matsch.segs && matsch.segs[0].h
+    const mtext = mh && mh.segs ? mh.segs.map((x) => x.t).join('') : ''
+    t.chk('Stats-Popup: Überschrift, Beschriftungen und Zeilen (Text in { "": ... })', /^MrMatschbirne's Stats\n.* Rang: \[Spieler\]\n.* Geld: \$113\.43M\n.* Kills: 224$/s.test(mtext), mtext)
     const boese = find(/^böse$/)
     const bh = boese && boese.segs && boese.segs[0].h
     t.chk('Sicherheit: Text bleibt Text, kaputte Farbe weg, kein Popup im Popup', bh && bh.segs[0].t.includes('<img') && bh.segs.every((x) => !x.c && x.h === undefined), bh)
@@ -109,6 +124,12 @@ module.exports = {
     t.chk('Spieler-Popup: Name und UUID', /Bob/.test((await popup(p)).text) && /01234567-89ab/.test((await popup(p)).text))
     await (await stelle(p, 'böse')).hover()
     t.chk('Kein eingeschleustes HTML', await p.evaluate(() => !window.__xss && !document.querySelector('#chatHover img[src="x"]')))
+    await (await stelle(p, 'Matsch')).hover()
+    k = await popup(p)
+    const zeilen = await p.evaluate(() => { const el = document.getElementById('chatHover'); return Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)) })
+    t.chk('Stats-Popup: 4 Zeilen wie im Spiel, nichts gequetscht', /MrMatschbirne's Stats/.test(k.text) && /Rang: \[Spieler\]/.test(k.text) && /Geld: \$113\.43M/.test(k.text) && zeilen >= 4, { text: k.text, zeilen })
+    t.chk('Stats-Popup: Symbole aus der Server-Schrift weggelassen (keine Kästchen)', !/[\uE000-\uF8FF]/.test(k.text))
+    if (shot) await (await p.$('#chatHover')).screenshot({ path: `${shot}/chat-popup-stats.png` })
     await p.mouse.move(5, 5)
     t.chk('Maus weg: Popup weg', (await popup(p)).hidden)
     // Klick hält es offen, Klick woanders schließt

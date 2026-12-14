@@ -3404,6 +3404,9 @@ function walkChatNode(node, parent, out, lang, depth) {
   };
   if (typeof node.text === 'string' || typeof node.text === 'number') {
     pushLegacyText(out, String(node.text), style);
+  } else if (typeof node[''] === 'string' || typeof node[''] === 'number') {
+    // ab 1.21.5 (NBT): Text ohne eigenen Stil in einer gemischten Liste steht als { "": "..." }
+    pushLegacyText(out, String(node['']), style);
   } else if (typeof node.translate === 'string') {
     // Uebersetzung: Platzhalter %s / %1$s mit den with-Teilen fuellen, der Rest im Stil des Teils
     const args = Array.isArray(node.with) ? node.with : [];
