@@ -32,6 +32,8 @@ module.exports = {
       await p.waitForSelector('#newUserName')
       return { ctx, p }
     }
+    // Das Kopieren läuft asynchron - auf den Hinweis warten (Playwright-Zeiten laufen im Zeitraffer mit)
+    const hinweisDa = (p) => p.waitForFunction(() => document.getElementById('pwGenHint').textContent !== '', null, { timeout: 400000 }).catch(() => {})
     const feld = (p) => p.evaluate(() => {
       const el = document.getElementById('newUserPassword')
       return { wert: el.value, typ: el.type, kopieren: !document.getElementById('pwCopyBtn').hidden, hinweis: document.getElementById('pwGenHint').textContent, art: document.getElementById('pwGenHint').className, markiert: [el.selectionStart, el.selectionEnd] }
@@ -44,6 +46,7 @@ module.exports = {
     t.chk('Knopf "Erzeugen" ist da', await p.isVisible('#pwGenBtn'))
 
     await p.click('#pwGenBtn')
+    await hinweisDa(p)
     f = await feld(p)
     const pw1 = f.wert
     t.chk('Erzeugt: 16 Zeichen ohne verwechselbare (0 O 1 l I)', PW_RE.test(pw1), pw1)
@@ -53,6 +56,7 @@ module.exports = {
     if (shot) await p.screenshot({ path: `${shot}/passwort-erzeugt.png`, clip: { x: 0, y: 0, width: 1280, height: 520 } })
 
     await p.click('#pwGenBtn')
+    await hinweisDa(p)
     const pw2 = (await feld(p)).wert
     t.chk('Nochmal erzeugen: anderes Passwort, Zwischenablage neu', PW_RE.test(pw2) && pw2 !== pw1 && (await p.evaluate(() => navigator.clipboard.readText())) === pw2, [pw1, pw2])
 
@@ -77,6 +81,7 @@ module.exports = {
 
     // Mit erzeugtem Passwort anlegen
     await p.click('#pwGenBtn')
+    await hinweisDa(p)
     const pw3 = (await feld(p)).wert
     await p.fill('#newUserName', 'max')
     await p.click('button:has-text("+ Benutzer anlegen")')
@@ -102,6 +107,7 @@ module.exports = {
       Object.defineProperty(navigator, 'clipboard', { get: () => undefined, configurable: true })
     }))
     await p.click('#pwGenBtn')
+    await hinweisDa(p)
     f = await feld(p)
     t.chk('Ohne Clipboard-API: Passwort trotzdem erzeugt und sichtbar', PW_RE.test(f.wert) && f.typ === 'text', f)
     t.chk('Ohne Clipboard-API: Hinweis da und Text markiert', f.hinweis !== '' && f.markiert[0] === 0 && f.markiert[1] === 16, f)
@@ -113,6 +119,7 @@ module.exports = {
     delete iphone.defaultBrowserType
     ;({ ctx, p } = await seite(iphone))
     await p.tap('#pwGenBtn')
+    await hinweisDa(p)
     f = await feld(p)
     t.chk('iPhone: Passwort erzeugt', PW_RE.test(f.wert) && f.typ === 'text' && f.kopieren, f)
     const breit = await p.evaluate(() => document.scrollingElement.scrollWidth - window.innerWidth)
