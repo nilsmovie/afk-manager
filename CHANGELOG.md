@@ -1,5 +1,25 @@
 # Änderungen
 
+## Bedrock: Truhen-Menüs, Leben und Hunger (Dezember 2026)
+
+- `bedrock-inventar.js`: Fenster vom Server (Geyser-Platzhalter-Truhe): Titel aus `block_entity_data`
+  (`CustomName` an der Stelle aus `container_open`), Inhalt aus `inventory_content`/`inventory_slot`
+  mit der Fensternummer (auch wenn er vor dem Öffnen kommt), Item an der Maus aus Fenster `ui`
+  Platz 0. Geysers Auffüll-Plätze (ganze Reihen ohne Stapel-Nummer) werden abgeschnitten, Typ wie
+  bei Java (`generic_9x1` … `generic_9x6`, `hopper`, `generic_3x3`) - das Dashboard zeigt das Fenster
+  mit der vorhandenen Ansicht.
+- Klicks als `item_stack_request` wie das Spiel: Linksklick `take` (ganzer Stapel an die Maus),
+  Rechtsklick die größere Hälfte, mit Item an der Maus `place` (leer/gleiches Item) bzw. `swap`,
+  außerhalb `drop`. Mit Stapel-Nummern der Plätze; Anfrage-Nummern -1, -3, …; sofort selbst
+  umgesetzt und mit `item_stack_response` berichtigt (abgelehnt: alter Stand und Meldung). Ein
+  Klick zur Zeit; öffnet der Klick ein neues Fenster, gilt er als angekommen. Schließen per
+  `container_close` mit der Fensternummer wie beim Öffnen (Nummer 1 = `first`).
+- Leben und Hunger aus `update_attributes` (nur der eigene Spieler, Nummer aus `start_game`).
+  `bedrockTuning.slimEvent` sortiert schon im Bedrock-Thread aus: Leben anderer Mobs und Blöcke
+  ohne Namen werden gar nicht erst an den Haupt-Thread gereicht.
+- Routen `window-click`/`window-close` für Bedrock (gleiche Rechte, Protokoll wie bei Java).
+- Neues Szenario 59 (58 ok).
+
 ## Bedrock: Inventar und Formulare im Dashboard (Dezember 2026)
 
 - Neues Modul `bedrock-inventar.js`: liest pro Bedrock-Verbindung `item_registry`,

@@ -5687,8 +5687,6 @@ app.post('/api/inventory/:username/hold', requireAccountAccess, (req, res) => {
 
 // Offene Fenster (Kisten, Menues von Plugins ...): klicken und schliessen
 app.post('/api/inventory/:username/window-click', requireAccountAccess, async (req, res) => {
-  const bot = javaBotFor(req, res);
-  if (!bot) return;
   const b = req.body || {};
   const windowId = Number(b.windowId);
   const slot = (typeof b.slot === 'number' || typeof b.slot === 'string') && /^-?\d{1,3}$/.test(String(b.slot)) ? Number(b.slot) : NaN;
@@ -5697,6 +5695,24 @@ app.post('/api/inventory/:username/window-click', requireAccountAccess, async (r
   if (!Number.isInteger(windowId) || !slotOk || (button !== 0 && button !== 1)) {
     return res.status(400).json({ error: 'Ungültiger Klick' });
   }
+  if (isBedrockKey(req.params.username)) {
+    // Bedrock: Klick wie im Spiel (Geyser macht daraus den Java-Klick, siehe bedrock-inventar.js)
+    const view = bedrockViewFor(req, res);
+    if (!view) return;
+    try {
+      const title = view.windowTitle();
+      const r = await view.windowClick(windowId, slot, button);
+      const what = slot === -999 ? 'außerhalb des Fensters'
+        : r.item ? `${r.item.count}× ${(r.item.custom || r.item.label).slice(0, 60)}` : 'leeren Platz';
+      auditWeb(req, 'Klick im Fenster', req.params.username,
+        `${button === 1 ? 'Rechtsklick' : 'Linksklick'} auf ${what}${title ? ` in „${title}“` : ''}`);
+      return res.json({ ok: true });
+    } catch (e) {
+      return res.status(400).json({ error: e.message });
+    }
+  }
+  const bot = javaBotFor(req, res);
+  if (!bot) return;
   try {
     const title = windowTitleText(bot);
     const r = await ingame.windowClick(bot, windowId, slot, button, windowTitleFor(bot));
@@ -5711,6 +5727,14 @@ app.post('/api/inventory/:username/window-click', requireAccountAccess, async (r
 });
 
 app.post('/api/inventory/:username/window-close', requireAccountAccess, (req, res) => {
+  if (isBedrockKey(req.params.username)) {
+    const view = bedrockViewFor(req, res);
+    if (!view) return;
+    const title = view.windowTitle();
+    const r = view.windowClose();
+    if (r.wasOpen) auditWeb(req, 'Fenster geschlossen', req.params.username, title ? `„${title}“` : '');
+    return res.json(r);
+  }
   const bot = javaBotFor(req, res);
   if (!bot) return;
   try {

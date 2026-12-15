@@ -100,12 +100,38 @@ function installPacketFilter (client, { names, counters, quiet = false, onCount 
   return true
 }
 
-// Ereignisse, die der Thread an den Haupt-Thread weiterreicht (Inventar, Formulare - siehe
-// bedrock-inventar.js): von der Item-Liste des Servers nur Name und Nummer, der Rest (NBT jedes
-// Items) ist gross und wird nicht gebraucht
-function slimEvent (name, data) {
-  if (name === 'item_registry' && data && Array.isArray(data.itemstates)) {
+// Ereignisse, die der Thread an den Haupt-Thread weiterreicht (Inventar, Fenster, Formulare,
+// Leben/Hunger - siehe bedrock-inventar.js), werden hier verkleinert bzw. aussortiert:
+// - item_registry: nur Name und Nummer (das NBT jedes Items ist gross und wird nicht gebraucht)
+// - start_game: nur die eigene Nummer (merkt sie sich in ctx, fuer update_attributes)
+// - update_attributes: kommt auch bei jedem Mob, der Schaden nimmt - nur die eigenen Werte
+//   Leben und Hunger, alles andere faellt weg (null = nicht weiterreichen)
+// - block_entity_data: nur Bloecke mit eigenem Namen (Titel eines Menues), sonst null
+// Mehrfach anwendbar: schon verkleinerte Daten kommen unveraendert wieder heraus.
+const KEEP_ATTRIBUTES = new Set(['minecraft:health', 'minecraft:player.hunger'])
+function slimEvent (name, data, ctx = {}) {
+  if (!data || typeof data !== 'object') return data
+  if (name === 'item_registry' && Array.isArray(data.itemstates)) {
     return { itemstates: data.itemstates.map((s) => ({ name: s && s.name, runtime_id: s && s.runtime_id })) }
+  }
+  if (name === 'start_game') {
+    if (data.runtime_entity_id === undefined || data.runtime_entity_id === null) return null
+    ctx.ownId = String(data.runtime_entity_id)
+    return { runtime_entity_id: ctx.ownId }
+  }
+  if (name === 'update_attributes') {
+    if (ctx.ownId === undefined || String(data.runtime_entity_id) !== ctx.ownId) return null
+    const attributes = (Array.isArray(data.attributes) ? data.attributes : [])
+      .filter((a) => a && KEEP_ATTRIBUTES.has(a.name))
+      .map((a) => ({ name: a.name, current: Number(a.current), max: Number(a.max) }))
+    return attributes.length ? { runtime_entity_id: ctx.ownId, attributes } : null
+  }
+  if (name === 'block_entity_data') {
+    if (typeof data.name === 'string' && !data.nbt) return data
+    const v = data.nbt && data.nbt.value
+    const n = v && v.CustomName && v.CustomName.value
+    if (typeof n !== 'string' || !n || !data.position) return null
+    return { position: { x: data.position.x, y: data.position.y, z: data.position.z }, name: n.slice(0, 400) }
   }
   return data
 }

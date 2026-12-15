@@ -9,13 +9,17 @@
 'use strict'
 
 const ingame = require('./ingame')
+const tuning = require('./bedrock-tuning')
 
 let NAMES = {}
 try { NAMES = require('./bedrock-namen') } catch (e) { NAMES = {} }
 
-// Pakete, die dafür gelesen werden müssen. Alle kommen selten (beim Einloggen, wenn sich das
-// Inventar ändert, wenn ein Formular aufgeht) - kein Vergleich zu Bewegungen oder Chunks.
-const PACKETS = ['item_registry', 'inventory_content', 'inventory_slot', 'player_hotbar', 'modal_form_request', 'clientbound_close_form']
+// Pakete, die dafür gelesen werden müssen. Fast alle kommen selten (beim Einloggen, wenn sich
+// das Inventar ändert, wenn ein Fenster oder Formular aufgeht). update_attributes kommt auch bei
+// jedem Mob, der Schaden nimmt - der Bedrock-Thread reicht davon nur die eigenen Werte weiter
+// (bedrockTuning.slimEvent), ebenso von block_entity_data nur Blöcke mit eigenem Namen.
+const PACKETS = ['item_registry', 'inventory_content', 'inventory_slot', 'player_hotbar', 'modal_form_request', 'clientbound_close_form',
+  'start_game', 'update_attributes', 'block_entity_data', 'container_open', 'container_close', 'item_stack_response']
 
 const SLOT_COUNT = 46 // wie bei Java: 0 Ergebnis, 1-4 Crafting, 5-8 Rüstung, 9-35 Inventar, 36-44 Schnellleiste, 45 Zweithand
 const MAX_FORM_JSON = 64 * 1024
@@ -384,6 +388,29 @@ function buildResponse (form, button, values) {
   return { data: JSON.stringify(out), label: 'Absenden' }
 }
 
+// ---------- Fenster (Truhen-Menüs von Plugins, Kisten ...) ----------
+// Öffnet der Java-Server ein Fenster, setzt Geyser beim Bedrock-Spieler eine Platzhalter-Truhe
+// (bzw. Trichter, Werfer) in die Nähe, schickt ihren Titel als Blockdaten (CustomName), öffnet
+// sie (container_open) und schickt den Inhalt (inventory_content mit der Fensternummer).
+// Kleine Menüs (1-2 Reihen, 4-5 Reihen) füllt Geyser auf 27 bzw. 54 Plätze auf - mit Items ohne
+// Stapel-Nummer; die werden hier wieder abgeschnitten.
+const WINDOW_NUM = { inventory: 0, first: 1, last: 100, offhand: 119, armor: 120, creative: 121, hotbar: 122, fixed_inventory: 123, ui: 124 }
+const winNum = (w) => (typeof w === 'number' ? w : Object.prototype.hasOwnProperty.call(WINDOW_NUM, w) ? WINDOW_NUM[w] : NaN)
+// Fenstertypen wie bei Java (das Dashboard kennt deren Namen und Aufbau)
+function javaWindowType (bedrockType, size) {
+  if (bedrockType === 'hopper') return 'hopper'
+  if (bedrockType === 'dispenser' || bedrockType === 'dropper') return 'generic_3x3'
+  if (bedrockType === 'container' && size % 9 === 0 && size >= 9 && size <= 54) return `generic_9x${size / 9}`
+  return String(bedrockType || 'container')
+}
+// Fenster, in denen Klicks gehen (Geyser nennt die Plätze darin "container" = LEVEL_ENTITY)
+const CLICK_TYPES = new Set(['container', 'hopper', 'dispenser', 'dropper'])
+const MAX_WINDOW = 54
+const CLICK_TIMEOUT_MS = 4000
+const sameItem = (a, b) => !!a && !!b && a.network_id === b.network_id && (Number(a.metadata) || 0) === (Number(b.metadata) || 0) &&
+  JSON.stringify((a.extra && a.extra.nbt) || null) === JSON.stringify((b.extra && b.extra.nbt) || null)
+const withCount = (item, count) => (count > 0 ? { ...item, count } : null)
+
 // ---------- Pro Verbindung ----------
 // client: bedrock-protocol-Client (oder der Stellvertreter aus bedrock-thread.js)
 function track (client, opts = {}) {
@@ -392,54 +419,137 @@ function track (client, opts = {}) {
     inv: new Array(36).fill(null), // Fenster "inventory": 0-8 Schnellleiste, 9-35 Inventar
     armor: new Array(4).fill(null),
     offhand: null,
+    cursor: null, // Item "an der Maus" (Fenster "ui", Platz 0)
     quickBar: 0,
     seen: false, // schon ein Inventar-Paket bekommen?
+    health: null,
+    food: null,
+    window: null, // { id, raw, type, coords, title, items, size, seq }
+    windowSeq: 0,
+    named: new Map(), // "x,y,z" -> Titel (Blöcke mit eigenem Namen, die letzten paar)
+    pending: null, // { requestId, before, resolve, timer }
+    requestId: -1,
+    early: null, // Inhalt eines Fensters, das noch nicht offen ist ({ id, items, at })
     form: null, // { seq, id, form, at }
     seq: 0,
   }
   const log = typeof opts.onLog === 'function' ? opts.onLog : () => {}
   // Version erst beim Lesen holen: beim Thread-Client steht sie erst nach dem Start fest
   const version = () => opts.version || (client && client.options && client.options.version)
+  const ctx = {} // für slimEvent (eigene Nummer aus start_game)
 
   const names = () => state.names || fallbackNames(version())
   const put = (windowId, slot, item) => {
-    if (windowId === 'inventory' || windowId === 0) {
+    const w = winNum(windowId)
+    if (w === 0) {
       if (slot >= 0 && slot < 36) state.inv[slot] = item
-    } else if (windowId === 'armor' || windowId === 120) {
+    } else if (w === 120) {
       if (slot >= 0 && slot < 4) state.armor[slot] = item
-    } else if (windowId === 'offhand' || windowId === 119) {
+    } else if (w === 119) {
       if (slot === 0) state.offhand = item
+    } else if (w === 124) {
+      if (slot === 0) state.cursor = item
+    } else if (state.window && w === state.window.id) {
+      if (slot >= 0 && slot < MAX_WINDOW) state.window.items[slot] = item
     } else {
       return false
     }
     return true
   }
-  const safe = (fn) => (data) => {
-    try { fn(data || {}) } catch (e) { log(`Bedrock-Paket nicht auswertbar (${e.message})`) }
-  }
+  // Jedes Paket einzeln absichern; im Haupt-Thread (ohne eigenen Thread) hier dieselbe Auswahl
+  // wie im Bedrock-Thread (Leben nur vom eigenen Spieler usw.)
+  const on = (name, fn) => client.on(name, (data) => {
+    try {
+      const d = tuning.slimEvent(name, data || {}, ctx)
+      if (d !== null && d !== undefined) fn(d)
+    } catch (e) {
+      log(`Bedrock-Paket ${name} nicht auswertbar (${e.message})`)
+    }
+  })
+  const real = (it) => (it && it.network_id ? it : null)
 
-  client.on('item_registry', safe((p) => {
+  on('start_game', () => {})
+  on('item_registry', (p) => {
     const list = Array.isArray(p.itemstates) ? p.itemstates : []
     const map = new Map()
     for (const s of list) if (s && typeof s.name === 'string' && Number.isInteger(s.runtime_id)) map.set(s.runtime_id, s.name)
     if (map.size) state.names = map
-  }))
-  client.on('inventory_content', safe((p) => {
+  })
+  on('inventory_content', (p) => {
     const items = Array.isArray(p.input) ? p.input : []
-    const w = p.window_id
-    if (w === 'inventory' || w === 0) { state.inv = new Array(36).fill(null); state.seen = true }
-    else if (w === 'armor' || w === 120) state.armor = new Array(4).fill(null)
-    else if (w === 'offhand' || w === 119) state.offhand = null
-    items.slice(0, 36).forEach((it, i) => put(w, i, it && it.network_id ? it : null))
-  }))
-  client.on('inventory_slot', safe((p) => {
-    if (put(p.window_id, Number(p.slot), p.item && p.item.network_id ? p.item : null) && (p.window_id === 'inventory' || p.window_id === 0)) state.seen = true
-  }))
-  client.on('player_hotbar', safe((p) => {
+    const w = winNum(p.window_id)
+    if (w === 0) { state.inv = new Array(36).fill(null); state.seen = true }
+    else if (w === 120) state.armor = new Array(4).fill(null)
+    else if (w === 119) state.offhand = null
+    else if (state.window && w === state.window.id) state.window.items = new Array(Math.min(items.length, MAX_WINDOW)).fill(null)
+    else if (Number.isInteger(w) && w >= 1 && w <= 100) {
+      // Inhalt kam vor dem Öffnen: kurz merken
+      state.early = { id: w, items: items.slice(0, MAX_WINDOW).map(real), at: Date.now() }
+      return
+    }
+    items.slice(0, MAX_WINDOW).forEach((it, i) => put(p.window_id, i, real(it)))
+  })
+  on('inventory_slot', (p) => {
+    if (put(p.window_id, Number(p.slot), real(p.item)) && winNum(p.window_id) === 0) state.seen = true
+  })
+  on('player_hotbar', (p) => {
     const s = Number(p.selected_slot)
-    if ((p.window_id === 'inventory' || p.window_id === 0 || p.window_id === undefined) && Number.isInteger(s) && s >= 0 && s <= 8) state.quickBar = s
-  }))
-  client.on('modal_form_request', safe((p) => {
+    if ((p.window_id === undefined || winNum(p.window_id) === 0) && Number.isInteger(s) && s >= 0 && s <= 8) state.quickBar = s
+  })
+  on('update_attributes', (p) => {
+    for (const a of p.attributes || []) {
+      if (!Number.isFinite(a.current)) continue
+      if (a.name === 'minecraft:health') state.health = Math.round(Math.max(0, a.current) * 10) / 10
+      if (a.name === 'minecraft:player.hunger') state.food = Math.round(Math.max(0, a.current))
+    }
+  })
+  on('block_entity_data', (p) => {
+    const key = `${p.position.x},${p.position.y},${p.position.z}`
+    state.named.delete(key)
+    state.named.set(key, p.name)
+    while (state.named.size > 16) state.named.delete(state.named.keys().next().value)
+  })
+  on('container_open', (p) => {
+    const id = winNum(p.window_id)
+    if (!Number.isInteger(id) || id < 1 || id > 100) return
+    const c = p.coordinates || {}
+    const titleRaw = state.named.get(`${c.x},${c.y},${c.z}`) || ''
+    finishPending(true) // ein Klick, der das neue Fenster geöffnet hat (z.B. nächste Seite), ist angekommen
+    const early = state.early && state.early.id === id && Date.now() - state.early.at < 3000 ? state.early.items : []
+    state.early = null
+    state.window = { id, raw: p.window_id, type: String(p.window_type || ''), title: titleRaw, items: early, seq: ++state.windowSeq }
+    log(`Fenster vom Server: „${bedrockLine(titleRaw, 80).text || state.window.type}“`)
+  })
+  on('container_close', (p) => {
+    if (state.window && winNum(p.window_id) === state.window.id) { state.window = null; finishPending(true) }
+  })
+  on('item_stack_response', (p) => {
+    for (const r of Array.isArray(p.responses) ? p.responses : []) {
+      const pend = state.pending
+      if (!pend || r.request_id !== pend.requestId) continue
+      if (r.status !== 'ok') {
+        // abgelehnt: so tun, als wäre nichts passiert (Geyser schickt den richtigen Stand nach)
+        state.inv = pend.before.inv
+        state.cursor = pend.before.cursor
+        if (state.window && pend.before.window) state.window.items = pend.before.window
+        finishPending(false)
+        continue
+      }
+      // Neuer Stand der betroffenen Plätze (Anzahl, Stapel-Nummer)
+      for (const cont of Array.isArray(r.containers) ? r.containers : []) {
+        const cid = cont.slot_type && cont.slot_type.container_id
+        for (const sl of Array.isArray(cont.slots) ? cont.slots : []) {
+          const fix = (it) => (it && Number(sl.count) > 0 ? { ...it, count: Number(sl.count), ...(sl.item_stack_id !== undefined ? { has_stack_id: true, stack_id: sl.item_stack_id } : {}) } : null)
+          const n = Number(sl.slot)
+          if (cid === 'cursor') state.cursor = fix(state.cursor)
+          else if (cid === 'hotbar_and_inventory' || cid === 'inventory' || cid === 'hotbar') { if (n >= 0 && n < 36) state.inv[n] = fix(state.inv[n]) }
+          else if (state.window && (cid === 'container' || cid === 'shulker' || cid === 'barrel') && n >= 0 && n < state.window.items.length) state.window.items[n] = fix(state.window.items[n])
+        }
+      }
+      finishPending(true)
+    }
+  })
+  on('modal_form_request', (p) => {
     const form = parseForm(p.data)
     if (!form) { log(`Formular vom Server nicht lesbar (${String(p.data || '').length} Zeichen)`); return }
     const id = Number(p.form_id)
@@ -449,8 +559,61 @@ function track (client, opts = {}) {
     const count = form.type === 'form' ? (Array.isArray(form.buttons) ? form.buttons.length : 0) : form.type === 'modal' ? 2 : (Array.isArray(form.content) ? form.content.length : 0)
     const kind = { form: 'Knöpfe', modal: 'Knöpfe', custom_form: 'Felder' }[form.type]
     log(`Formular vom Server: „${bedrockLine(str(form.title), 80).text}“ (${count} ${kind})`)
-  }))
-  client.on('clientbound_close_form', safe(() => { state.form = null }))
+  })
+  on('clientbound_close_form', () => { state.form = null })
+
+  function finishPending (ok) {
+    const pend = state.pending
+    if (!pend) return
+    state.pending = null
+    clearTimeout(pend.timer)
+    pend.resolve(ok)
+  }
+
+  // Plätze im Fenster: wie bei Java erst der Inhalt, dann 27 Inventar-Plätze, dann die Schnellleiste.
+  // Geysers Auffüll-Plätze (ohne Stapel-Nummer, nur ganze Reihen am Ende) zählen nicht mit.
+  function windowSize () {
+    const w = state.window
+    let n = Math.min(w.items.length, MAX_WINDOW)
+    if (w.type === 'container' && (n === 27 || n === 54)) {
+      const pad = (i) => w.items[i] && !w.items[i].has_stack_id
+      let cut = n
+      while (cut - 9 >= 9 && [...Array(9).keys()].every((k) => pad(cut - 9 + k))) cut -= 9
+      n = cut
+    }
+    return n
+  }
+  // Platz im Fenster (Java-Nummer) -> wo das Item liegt und wie Bedrock den Platz nennt
+  function slotRef (slot, size) {
+    if (slot >= 0 && slot < size) return { get: () => state.window.items[slot] || null, set: (v) => { state.window.items[slot] = v }, name: 'container', idx: slot }
+    if (slot >= size && slot < size + 27) { const i = slot - size + 9; return { get: () => state.inv[i], set: (v) => { state.inv[i] = v }, name: 'inventory', idx: i } }
+    if (slot >= size + 27 && slot < size + 36) { const i = slot - size - 27; return { get: () => state.inv[i], set: (v) => { state.inv[i] = v }, name: 'hotbar', idx: i } }
+    return null
+  }
+  const slotInfo = (name, idx, item) => ({ slot_type: { container_id: name }, slot: idx, stack_id: item && item.has_stack_id ? Number(item.stack_id) || 0 : 0 })
+  const CURSOR = (item) => slotInfo('cursor', 0, item)
+  const ACTION_IDS = { take: 0, place: 1, swap: 2, drop: 3 }
+
+  function sendRequest (actions) {
+    const requestId = state.requestId
+    state.requestId -= 2 // wie das Spiel: -1, -3, -5 ...
+    const before = { inv: state.inv.slice(), cursor: state.cursor, window: state.window ? state.window.items.slice() : null }
+    return { requestId, before, actions }
+  }
+  function commit (req, apply) {
+    return new Promise((resolve) => {
+      apply() // wie das Spiel: sofort selbst umsetzen, die Antwort vom Server berichtigt es
+      state.pending = { requestId: req.requestId, before: req.before, resolve, timer: setTimeout(() => finishPending(true), CLICK_TIMEOUT_MS) }
+      client.queue('item_stack_request', {
+        requests: [{
+          request_id: req.requestId,
+          actions: req.actions.map((a) => ({ ...a, legacy_type_id: ACTION_IDS[a.type_id] })),
+          custom_names: [],
+          cause: 'chat_public',
+        }],
+      })
+    })
+  }
 
   const view = {
     state,
@@ -467,13 +630,13 @@ function track (client, opts = {}) {
       return {
         slots,
         quickBar: state.quickBar,
-        windowOpen: false,
-        window: null,
+        windowOpen: !!state.window,
+        window: view.windowSnapshot(),
         cursor: null,
         vehicle: null,
         inBoat: false,
-        health: null,
-        food: null,
+        health: state.health,
+        food: state.food,
         position: null,
         dimension: null,
         icons: ingame.iconsVersion(),
@@ -481,6 +644,85 @@ function track (client, opts = {}) {
         readOnly: true,
         waitingForServer: !state.seen,
       }
+    },
+    windowSnapshot () {
+      const w = state.window
+      if (!w) return null
+      const n = names()
+      const size = windowSize()
+      const slots = []
+      for (let i = 0; i < size; i++) slots.push(itemInfo(w.items[i], i, n))
+      for (let i = 9; i < 36; i++) slots.push(itemInfo(state.inv[i], slots.length, n))
+      for (let i = 0; i < 9; i++) slots.push(itemInfo(state.inv[i], slots.length, n))
+      return {
+        id: w.seq,
+        type: javaWindowType(w.type, size),
+        title: bedrockLine(w.title, 120),
+        inventoryStart: size,
+        inventoryEnd: size + 36,
+        slots,
+        cursor: itemInfo(state.cursor, -1, n),
+        bedrock: true,
+        clickable: CLICK_TYPES.has(w.type),
+        loading: w.items.length === 0,
+      }
+    },
+    windowTitle: () => (state.window ? bedrockLine(state.window.title, 60).text : ''),
+    // Klick wie im Spiel: Linksklick nimmt den Stapel an die Maus (bzw. legt ab/tauscht),
+    // Rechtsklick die größere Hälfte (bzw. legt eins ab). slot -999 = außerhalb (wegwerfen).
+    async windowClick (windowSeq, slot, button) {
+      const w = state.window
+      if (!w || w.seq !== windowSeq) throw new Error('Das Fenster ist nicht mehr offen')
+      if (!CLICK_TYPES.has(w.type)) throw new Error('In diesem Fenster gehen bei Bedrock keine Klicks')
+      if (button !== 0 && button !== 1) throw new Error('Ungültiger Klick')
+      if (state.pending) throw new Error('Moment - der letzte Klick ist noch unterwegs')
+      const cur = state.cursor
+      let req
+      let apply
+      let item = null
+      if (slot === -999) {
+        if (!cur) throw new Error('Nichts an der Maus')
+        const count = button === 1 ? 1 : cur.count
+        req = sendRequest([{ type_id: 'drop', count, source: CURSOR(cur), randomly: false }])
+        apply = () => { state.cursor = withCount(cur, cur.count - count) }
+        item = cur
+      } else {
+        const size = windowSize()
+        const ref = slotRef(slot, size)
+        if (!ref) throw new Error('Diesen Platz gibt es nicht')
+        const target = ref.get()
+        if (!cur) {
+          if (!target) throw new Error('Leerer Platz')
+          const count = button === 1 ? target.count - Math.floor(target.count / 2) : target.count
+          req = sendRequest([{ type_id: 'take', count, source: slotInfo(ref.name, ref.idx, target), destination: CURSOR(null) }])
+          apply = () => { state.cursor = withCount(target, count); ref.set(withCount(target, target.count - count)) }
+          item = target
+        } else if (!target || sameItem(cur, target)) {
+          const info = target ? itemInfo(target, 0, names()) : null
+          const room = target ? ((info && info.stackSize) || 64) - target.count : cur.count
+          const count = Math.min(button === 1 ? 1 : cur.count, room)
+          if (count <= 0) throw new Error('Der Stapel ist schon voll')
+          req = sendRequest([{ type_id: 'place', count, source: CURSOR(cur), destination: slotInfo(ref.name, ref.idx, target) }])
+          apply = () => { ref.set(withCount(cur, (target ? target.count : 0) + count)); state.cursor = withCount(cur, cur.count - count) }
+          item = cur
+        } else {
+          req = sendRequest([{ type_id: 'swap', source: CURSOR(cur), destination: slotInfo(ref.name, ref.idx, target) }])
+          apply = () => { ref.set(cur); state.cursor = target }
+          item = target
+        }
+      }
+      const ok = await commit(req, apply)
+      if (!ok) throw new Error('Der Server hat den Klick abgelehnt')
+      return { item: itemInfo(item, -1, names()) }
+    },
+    // Schließen wie im Spiel (Esc)
+    windowClose () {
+      const w = state.window
+      if (!w) return { wasOpen: false }
+      client.queue('container_close', { window_id: w.raw, window_type: w.type || 'container', server: false })
+      state.window = null
+      finishPending(true)
+      return { wasOpen: true }
     },
     formSnapshot () {
       try { return formView(state) } catch (e) { return null }
