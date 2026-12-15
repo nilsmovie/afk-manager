@@ -296,10 +296,18 @@ Gut zu wissen:
  - Bedrock-Accounts im Inventar (beim Inventar "Name (Bedrock)" auswählen):
    Rüstung, Zweithand, Inventar und Schnellleiste mit Bildern, deutschen
    Namen, eigenen Namen in Farbe, Beschreibung, Verzauberungen, Haltbarkeit
-   und dem Inhalt von Shulkerkisten. Antippen bzw. anklicken zeigt die
-   Details. Verschieben, Droppen, Craften und Essen gehen bei Bedrock nicht -
-   die Items lassen sich nur ansehen. Kisten und Menüs von Plugins (z.B. /shop)
-   zeigt das Dashboard bei Bedrock noch nicht.
+   und dem Inhalt von Shulkerkisten, dazu Leben und Hunger. Antippen bzw.
+   anklicken zeigt die Details. Im eigenen Inventar lassen sich die Items bei
+   Bedrock nur ansehen (kein Verschieben, Droppen, Craften oder Essen).
+   Menüs von Plugins (z.B. /shop) und Kisten: Geht im Spiel so ein Fenster
+   auf, zeigt das Inventar-Widget es wie bei Java - oben der Inhalt mit
+   Titel, darunter das eigene Inventar. Linksklick nimmt den Stapel bzw.
+   wählt im Menü aus, Rechtsklick nimmt die größere Hälfte; mit einem Item an
+   der Maus legt ein Klick es ab (oder tauscht). "Schließen" bzw. Esc schließt
+   das Fenster. Geyser füllt kleine Menüs mit Platzhaltern auf - die blendet
+   das Dashboard aus. Klicks gehen in Kisten, Menüs, Trichtern, Werfern und
+   Spendern; Öfen, Ambosse usw. lassen sich nur ansehen. Klicks und Schließen
+   stehen im Protokoll, im Log steht "[Bedrock] Fenster vom Server: ...".
    Formulare vom Server: Auf Servern mit Geyser kommen Java-Dialoge (z.B.
    /rules) und viele Plugin-Menüs bei Bedrock-Spielern als Bedrock-Formular
    an - eine Liste mit Knöpfen, ein Ja/Nein-Fenster oder eine Maske mit

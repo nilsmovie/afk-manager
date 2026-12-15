@@ -13,7 +13,8 @@ Gebaut für **clashsmp.de**, läuft aber mit jedem Minecraft-Server (Adresse in 
   Server die eigene IP nicht sperrt
 - **Dashboard**: Accounts starten/stoppen, Live-Chat in Minecraft-Farben, Befehle senden,
   Bewegung (auch Boot fahren), Inventar (verschieben, droppen, craften; bei Bedrock zum
-  Ansehen), Dialoge und Bedrock-Formulare vom Server, Auto-Chat nach dem Einloggen, Uptime pro Tag
+  Ansehen), Menüs und Kisten anklicken (Java und Bedrock), Dialoge und Bedrock-Formulare vom
+  Server, Auto-Chat nach dem Einloggen, Uptime pro Tag
 - **Mehrere Server (optional)**: ein Account kann zusätzlich auf weiteren Servern online sein –
   mit eigenem Status, Auto-Chat, Chat und Statistik pro Server, aber nur einem Microsoft-Login
 - **Benutzer mit Rollen**: Owner, Admin, User (User sehen nur die ihnen zugewiesenen Accounts)

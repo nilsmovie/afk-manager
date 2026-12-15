@@ -4101,6 +4101,8 @@ function renderWindow(w) {
   const notes = [];
   if (PUA_ONE.test(titleText)) notes.push('Dieses Menü hat ein eigenes Aussehen vom Server – hier siehst du nur die Items.');
   if (WIN_LIMITS[type]) notes.push(`Hier gehen nur Klicks auf die Plätze – ${WIN_LIMITS[type]} geht nur im Spiel.`);
+  if (w.bedrock && w.loading) notes.push('Der Inhalt kommt gleich …');
+  if (w.bedrock && !w.clickable) notes.push('In diesem Fenster gehen bei Bedrock-Accounts keine Klicks – nur ansehen.');
   const noteEl = document.getElementById('winNote');
   noteEl.hidden = notes.length === 0;
   noteEl.textContent = notes.join(' ');
