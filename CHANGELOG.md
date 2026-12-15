@@ -1,5 +1,28 @@
 # Änderungen
 
+## Bedrock: Inventar und Formulare im Dashboard (Dezember 2026)
+
+- Neues Modul `bedrock-inventar.js`: liest pro Bedrock-Verbindung `item_registry`,
+  `inventory_content`, `inventory_slot`, `player_hotbar`, `modal_form_request` und
+  `clientbound_close_form` (alle selten) und liefert Inventar und Formular in derselben Form wie
+  `ingame.js`/`dialoge.js`. Bedrock-Plätze werden auf die Java-Nummern umgerechnet (Schnellleiste
+  36-44, Rüstung 5-8, Zweithand 45), Items auf Java-Namen (`bedrock-namen.js`, erzeugt mit
+  `tools/bedrock-namen.js` aus GeyserMC/mappings, MIT) - damit passen Bilder und deutsche Namen.
+  Eigene Namen und Beschreibungen mit Bedrock-Farbcodes (auch Materialfarben §g-§v),
+  Verzauberungen (Bedrock-Nummern), Haltbarkeit aus `Damage`, Shulker-Inhalt aus `Items`.
+  Ohne Item-Liste vom Server: Nummern der Vanilla-Items aus minecraft-data.
+- Formulare (`form`, `modal`, `custom_form`) werden wie Java-Dialoge angezeigt; Eingaben in der
+  Reihenfolge des Servers (Text dazwischen bleibt an seiner Stelle). Die Antwort wird gegen das
+  Formular geprüft (Knopf vorhanden, Auswahl im Bereich, Regler begrenzt, keine Steuer- oder
+  Farbzeichen) und als `modal_form_response` geschickt; „Schließen“ schickt `closed` wie das X im
+  Spiel. Gleiche Rechte wie das Inventar, Knöpfe und Schließen im Protokoll.
+- Thread-Clients reichen diese Pakete an den Haupt-Thread weiter (`cfg.forward`), von der
+  Item-Liste nur Name und Nummer (`bedrockTuning.slimEvent`). Der Paketfilter lässt sie durch.
+- Dashboard: Bedrock-Accounts stehen in der Auswahl beim Inventar (nicht bei der Bewegung),
+  Inventar nur zum Ansehen (kein Ziehen/Verschieben/Craften, Details beim Antippen).
+- Abschalten: `MC_BEDROCK_INVENTORY=0`. Neues Szenario 58 (92 ok).
+- ANLEITUNG: Node.js 24 statt 22 (bedrock-protocol 3.61 verlangt `node >= 24`).
+
 ## Chat-Popups: alle Zeilen wie im Spiel (Dezember 2026)
 
 - Ab 1.21.5 (NBT) kommt Text ohne eigenen Stil in einer gemischten Liste als `{ "": "..." }`.

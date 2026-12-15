@@ -100,4 +100,14 @@ function installPacketFilter (client, { names, counters, quiet = false, onCount 
   return true
 }
 
-module.exports = { enableFastInflate, keepPacketNames, keepIds, installPacketFilter, DEFAULT_KEEP_PACKETS, REQUIRED_PACKETS }
+// Ereignisse, die der Thread an den Haupt-Thread weiterreicht (Inventar, Formulare - siehe
+// bedrock-inventar.js): von der Item-Liste des Servers nur Name und Nummer, der Rest (NBT jedes
+// Items) ist gross und wird nicht gebraucht
+function slimEvent (name, data) {
+  if (name === 'item_registry' && data && Array.isArray(data.itemstates)) {
+    return { itemstates: data.itemstates.map((s) => ({ name: s && s.name, runtime_id: s && s.runtime_id })) }
+  }
+  return data
+}
+
+module.exports = { enableFastInflate, keepPacketNames, keepIds, installPacketFilter, slimEvent, DEFAULT_KEEP_PACKETS, REQUIRED_PACKETS }

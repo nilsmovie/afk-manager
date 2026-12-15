@@ -850,6 +850,8 @@ module.exports = {
   iconsAvailable,
   clearIconCache,
   germanName,
+  germanNames,
+  iconsVersion,
   plainChat,
   ICONS_DIR,
 };

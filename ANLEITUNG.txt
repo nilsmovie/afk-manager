@@ -16,9 +16,11 @@ und zwar nacheinander von oben nach unten in der Account-Liste.
 
  - Einen Rechner, der dauerhaft läuft: Raspberry Pi, Mini-PC, Server oder zum
    Ausprobieren einfach dein normaler PC/Laptop.
- - Node.js 22 oder neuer: https://nodejs.org
+ - Node.js 24 oder neuer: https://nodejs.org
    Prüfen mit:  node -v
-   (Auf Linux/Raspberry Pi ist die Version aus dem Paketmanager manchmal zu alt.)
+   (Auf Linux/Raspberry Pi ist die Version aus dem Paketmanager manchmal zu alt.
+   Die Bedrock-Bibliothek verlangt Node 24 - mit Node 22 kommen bei npm
+   Warnungen "EBADENGINE".)
  - Minecraft-Accounts mit Microsoft-Konto.
    WICHTIG: Aktiviere bei jedem dieser Microsoft-Konten die
    Zwei-Faktor-Authentifizierung (https://account.microsoft.com/security).
@@ -211,10 +213,13 @@ Gut zu wissen:
    auf Servern ab Bedrock 1.26 (sonst kommt eine Fehlermeldung). Nicht möglich
    sind: Chat-Quelle sein, Ingame-Steuerung (WASD usw.) und die Tab-Taste zur
    Vervollständigung. Antworten auf Befehle siehst du nur, wenn sie im Chat des
-   Servers erscheinen.
+   Servers erscheinen. Inventar und Formulare vom Server zeigt das Dashboard
+   auch bei Bedrock (siehe "Bedrock-Accounts im Inventar" weiter unten).
  - Rechts im Dashboard: Live-Chat (über den gewählten Account schreiben),
    "Bewegung" (Laufen, Springen, Schleichen, Klicks, Absteigen) und "Inventar".
-   Beide zeigen immer denselben Account (nur Java-Accounts).
+   Beide zeigen denselben Account. Bedrock-Accounts gibt es nur in der Auswahl
+   beim Inventar ("Name (Bedrock)") - die Bewegung bleibt dann beim zuletzt
+   gewählten Java-Account.
  - Popups im Chat: Stellen, an denen im Spiel beim Draufzeigen ein Kästchen
    erscheint (z.B. Rang oder Clan am Namen, ein gezeigtes Item, ein Spieler),
    sind im Chat gepunktet unterstrichen. Mit der Maus draufzeigen bzw. am
@@ -288,6 +293,22 @@ Gut zu wissen:
    Server das erlaubt) blendet den Dialog nur im Dashboard aus - der Server
    bekommt davon nichts mit. Was das Dashboard nicht kann, steht oben in Orange
    und im Log ("[Dialog] Dialog vom Server: ..."). Klicks stehen im Protokoll.
+ - Bedrock-Accounts im Inventar (beim Inventar "Name (Bedrock)" auswählen):
+   Rüstung, Zweithand, Inventar und Schnellleiste mit Bildern, deutschen
+   Namen, eigenen Namen in Farbe, Beschreibung, Verzauberungen, Haltbarkeit
+   und dem Inhalt von Shulkerkisten. Antippen bzw. anklicken zeigt die
+   Details. Verschieben, Droppen, Craften und Essen gehen bei Bedrock nicht -
+   die Items lassen sich nur ansehen. Kisten und Menüs von Plugins (z.B. /shop)
+   zeigt das Dashboard bei Bedrock noch nicht.
+   Formulare vom Server: Auf Servern mit Geyser kommen Java-Dialoge (z.B.
+   /rules) und viele Plugin-Menüs bei Bedrock-Spielern als Bedrock-Formular
+   an - eine Liste mit Knöpfen, ein Ja/Nein-Fenster oder eine Maske mit
+   Feldern. Das Inventar-Widget zeigt es statt des Inventars. Ein Knopf (bzw.
+   "Absenden") schickt genau die Antwort, die das Spiel schicken würde.
+   "Schließen" ist wie das X im Spiel - anders als bei Java-Dialogen bekommt
+   der Server das mit. Im Log: "[Bedrock] Formular vom Server: ...". Knöpfe
+   und Schließen stehen im Protokoll. Abschalten (dann liest der Manager diese
+   Pakete gar nicht erst): MC_BEDROCK_INVENTORY=0 in der .env.
  - Echte Item-Bilder und deutsche Namen (einmalig, im Ordner afk-manager):
       npm run bilder
    Lädt die Bilder direkt von Mojang (mit Bestätigung der Minecraft-EULA) in

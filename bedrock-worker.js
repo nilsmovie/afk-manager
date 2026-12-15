@@ -89,6 +89,10 @@ if (client) {
   for (const name of ['spawn', 'disconnect', 'kick', 'packet_violation_warning']) {
     client.on(name, (data) => post({ type: 'event', name, data }))
   }
+  // Inventar und Formulare (bedrock-inventar.js im Haupt-Thread) - diese Pakete kommen selten
+  for (const name of Array.isArray(cfg.forward) ? cfg.forward : []) {
+    client.on(name, (data) => post({ type: 'event', name, data: tuning.slimEvent(name, data) }))
+  }
   client.on('error', (e) => post({ type: 'error', error: errInfo(e) }))
   client.on('close', end)
 
