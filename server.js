@@ -17,6 +17,7 @@ const { monitorEventLoopDelay, performance } = require('perf_hooks');
 const cpuProfil = require('./cpu-profil');
 const javaEntlastung = require('./java-entlastung');
 const dialoge = require('./dialoge');
+const bedrockInventar = require('./bedrock-inventar');
 const { createStatusMessage } = require('./discord-status');
 const koepfe = require('./koepfe');
 const karten = require('./karten');
@@ -144,7 +145,11 @@ const MC_BEDROCK_NETHERNET_WEBRTC = ['auto', 'wrtc', 'werift'].includes(String(p
 // Teil der Rechenlast. Abschalten: MC_BEDROCK_PACKET_FILTER=0. Weitere Pakete behalten (Namen
 // aus minecraft-data, durch Komma getrennt): MC_BEDROCK_KEEP_PACKETS=text,transfer
 const MC_BEDROCK_PACKET_FILTER = !/^(0|false|nein|no|aus)$/i.test(process.env.MC_BEDROCK_PACKET_FILTER || '');
-const BEDROCK_KEEP_PACKETS = bedrockTuning.keepPacketNames(process.env.MC_BEDROCK_KEEP_PACKETS);
+// Inventar und Formulare von Bedrock-Accounts im Dashboard (bedrock-inventar.js). Die Pakete
+// dafuer kommen selten (Einloggen, Inventar aendert sich, Formular geht auf). Aus: MC_BEDROCK_INVENTORY=0
+const MC_BEDROCK_INVENTORY = !/^(0|false|nein|no|aus)$/i.test(process.env.MC_BEDROCK_INVENTORY || '');
+const BEDROCK_KEEP_PACKETS = bedrockTuning.keepPacketNames(
+  [process.env.MC_BEDROCK_KEEP_PACKETS || '', ...(MC_BEDROCK_INVENTORY ? bedrockInventar.PACKETS : [])].filter(Boolean).join(','));
 const bedrockPacketTotals = { read: 0, dropped: 0 }; // alle Bedrock-Bots zusammen (fuer die Diagnose-Zeile)
 
 // Filter im Haupt-Thread (RakNet bzw. NetherNet ohne eigenen Thread) - Code in bedrock-tuning.js
@@ -4343,6 +4348,7 @@ function connectBedrockClient(username, acc, route) {
         viewDistance: MC_BEDROCK_VIEW_DISTANCE,
         keepPackets: MC_BEDROCK_PACKET_FILTER ? BEDROCK_KEEP_PACKETS : null,
         fastInflate: MC_BEDROCK_FAST_INFLATE,
+        forward: MC_BEDROCK_INVENTORY ? bedrockInventar.PACKETS : [],
       };
       if (typeof global.__afkBedrockCreated === 'function') global.__afkBedrockCreated(clientOptions); // Testhaken
       client = new BedrockThreadClient(cfg, {
@@ -4375,6 +4381,10 @@ function connectBedrockClient(username, acc, route) {
   bots[username].bot = client;
   bots[username].packetCounters = packetCounters;
   attempt.ref = client;
+  // Inventar und Formulare fuers Dashboard (gehoert zu genau diesem Client)
+  client.__afkView = MC_BEDROCK_INVENTORY
+    ? bedrockInventar.track(client, { onLog: (m) => console.log(`[${username}] [Bedrock] ${m}`) })
+    : null;
   broadcastAccountList();
   // Xbox-/Microsoft-Login fertig (z.B. Code eingegeben) - die Verbindung zum Server kommt danach
   client.on('session', () => msaAuthDone(username, client));
@@ -5419,7 +5429,9 @@ app.post('/api/control/:username/drop', requireAccountAccess, (req, res) => {
 function javaBotFor(req, res) {
   const key = req.params.username;
   if (isBedrockAccount(connUser(key))) {
-    res.status(400).json({ error: 'Bei Bedrock-Accounts gibt es (noch) keine Inventar-Ansicht' });
+    res.status(400).json({ error: MC_BEDROCK_INVENTORY
+      ? 'Bei Bedrock-Accounts kann das Dashboard das Inventar nur anzeigen'
+      : 'Bei Bedrock-Accounts gibt es keine Inventar-Ansicht (MC_BEDROCK_INVENTORY=0)' });
     return null;
   }
   const st = bots[key];
@@ -5430,6 +5442,22 @@ function javaBotFor(req, res) {
   return st.bot;
 }
 const slotNum = (v) => (typeof v === 'number' || (typeof v === 'string' && /^\d{1,2}$/.test(v)) ? Number(v) : NaN);
+
+// Inventar/Formulare einer Bedrock-Verbindung, die online ist (bedrock-inventar.js) - sonst null
+// (dann ist die Fehlermeldung schon geschickt)
+function bedrockViewFor(req, res) {
+  const st = bots[req.params.username];
+  if (!MC_BEDROCK_INVENTORY) {
+    res.status(400).json({ error: 'Bei Bedrock-Accounts gibt es keine Inventar-Ansicht (MC_BEDROCK_INVENTORY=0)' });
+    return null;
+  }
+  if (!st || !st.bot || st.status !== 'online' || !st.bot.__afkView) {
+    res.status(400).json({ error: 'Account ist nicht online' });
+    return null;
+  }
+  return st.bot.__afkView;
+}
+const isBedrockKey = (key) => isBedrockAccount(connUser(key));
 
 // Fenstertitel (JSON, Text oder ab 1.20.3 NBT) als Text + farbige Stuecke wie im Chat
 const chatMessageByRegistry = new WeakMap();
@@ -5458,6 +5486,17 @@ function windowTitleText(bot) {
 }
 
 app.get('/api/inventory/:username', requireAccountAccess, (req, res) => {
+  if (isBedrockKey(req.params.username)) {
+    const view = bedrockViewFor(req, res);
+    if (!view) return;
+    try {
+      const snap = view.snapshot();
+      snap.dialog = view.formSnapshot();
+      return res.json(snap);
+    } catch (e) {
+      return res.status(500).json({ error: e.message });
+    }
+  }
   const bot = javaBotFor(req, res);
   if (!bot) return;
   try {
@@ -5509,8 +5548,6 @@ function dialogValues(v) {
   return v;
 }
 app.post('/api/inventory/:username/dialog-action', requireAccountAccess, (req, res) => {
-  const bot = javaBotFor(req, res);
-  if (!bot) return;
   const key = req.params.username;
   const b = req.body || {};
   const seq = Number(b.seq);
@@ -5519,6 +5556,20 @@ app.post('/api/inventory/:username/dialog-action', requireAccountAccess, (req, r
   if (!Number.isInteger(seq) || !Number.isInteger(button) || button < 0 || button > 200 || !values) {
     return res.status(400).json({ error: 'Ungültige Eingabe' });
   }
+  if (isBedrockKey(key)) {
+    // Bedrock-Formular: Antwort wie im Spiel (Knopf bzw. Eingaben), Geyser macht daraus den Rest
+    const view = bedrockViewFor(req, res);
+    if (!view) return;
+    try {
+      const r = view.formAction(seq, button, values);
+      auditWeb(req, 'Formular-Knopf', key, `„${r.label}“${r.title ? ` in „${r.title}“` : ''}`);
+      return res.json(r);
+    } catch (e) {
+      return res.status(400).json({ error: e.message });
+    }
+  }
+  const bot = javaBotFor(req, res);
+  if (!bot) return;
   try {
     const r = dialoge.dialogAction(bot, seq, button, values, {
       fmt: windowTitleFor(bot),
@@ -5536,10 +5587,22 @@ app.post('/api/inventory/:username/dialog-action', requireAccountAccess, (req, r
   }
 });
 app.post('/api/inventory/:username/dialog-close', requireAccountAccess, (req, res) => {
-  const bot = javaBotFor(req, res);
-  if (!bot) return;
   const seq = (req.body || {}).seq;
   if (seq !== undefined && !Number.isInteger(seq)) return res.status(400).json({ error: 'Ungültige Eingabe' });
+  if (isBedrockKey(req.params.username)) {
+    // Bedrock: Schließen wie das X im Spiel - der Server bekommt das mit
+    const view = bedrockViewFor(req, res);
+    if (!view) return;
+    try {
+      const r = view.formClose(seq);
+      if (r.wasOpen) auditWeb(req, 'Formular geschlossen', req.params.username, r.title ? `„${r.title}“` : '');
+      return res.json(r);
+    } catch (e) {
+      return res.status(400).json({ error: e.message });
+    }
+  }
+  const bot = javaBotFor(req, res);
+  if (!bot) return;
   try {
     const r = dialoge.dialogDismiss(bot, seq, windowTitleFor(bot));
     if (r.wasOpen) auditWeb(req, 'Dialog ausgeblendet', req.params.username, r.title ? `„${r.title}“` : '');

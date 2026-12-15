@@ -1167,6 +1167,11 @@
   .inv-mid { flex: 1; min-width: 0; display: flex; justify-content: center; }
   .inv-stats { font-size: 12px; color: var(--text-sub); display: flex; flex-direction: column; gap: 2px; align-items: center; }
   .inv-craftgrid { display: flex; align-items: center; gap: 6px; }
+  /* Bedrock-Accounts: Inventar nur ansehen (kein Crafting, kein Verschieben) */
+  .inv-body.readonly .inv-craftgrid, .inv-body.readonly .inv-craft { display: none; }
+  .inv-body.readonly .slot[data-slot] { cursor: pointer; }
+  .inv-ro-note { font-size: 12px; color: var(--text-sub); margin: 0 0 8px; }
+  .inv-dialog .dlg-text.dlg-header { font-weight: 700; }
   .inv-grid2 { display: grid; grid-template-columns: repeat(2, 40px); gap: 4px; }
   .inv-arrow { color: var(--text-sub); font-size: 15px; }
   .inv-main, .inv-hotbar { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 4px; }
@@ -1537,7 +1542,7 @@
     <div class="cat-control-row">
       <div class="card">
         <h2>Bewegung</h2>
-        <select id="controlAccountSelect" class="control-account-select" title="Welcher Account? (gilt auch fürs Inventar)"></select>
+        <select id="controlAccountSelect" class="control-account-select" title="Welcher Java-Account? (gilt auch fürs Inventar)"></select>
         <div class="pos-box" id="posBox" hidden></div>
         <div class="vehicle-hint" id="vehicleHint" hidden></div>
 
@@ -1617,7 +1622,7 @@
     <div class="card" id="invCard">
       <div class="inv-header">
         <h2 style="margin:0;">Inventar</h2>
-        <select id="invAccountSelect" class="inv-account-select" title="Welcher Account? (gilt auch für die Bewegung)"></select>
+        <select id="invAccountSelect" class="inv-account-select" title="Welcher Account? (Java-Accounts gelten auch für die Bewegung, Bedrock-Accounts gibt es nur hier zum Ansehen)"></select>
       </div>
       <div class="inv-status" id="invStatus">Account auswählen.</div>
       <div class="inv-body" id="invBody" hidden>
@@ -1632,7 +1637,7 @@
           <div class="dlg-buttons" id="dlgButtons"></div>
           <div class="dlg-exit" id="dlgExit"></div>
           <div class="dlg-wait" id="dlgWait" hidden>⏳ Warte auf Antwort vom Server …</div>
-          <div class="win-hint">Fenster vom Server (Dialog). Die Knöpfe machen dasselbe wie im Spiel.</div>
+          <div class="win-hint" id="dlgHint">Fenster vom Server (Dialog). Die Knöpfe machen dasselbe wie im Spiel.</div>
         </div>
         <div class="inv-window" id="invWindow" hidden>
           <div class="win-head">
@@ -1649,6 +1654,7 @@
           <div class="win-hint">Mit der Maus: direkt links- oder rechtsklicken. Am Handy: Item antippen und dann auswählen.</div>
         </div>
         <div id="invNormal">
+        <div class="inv-ro-note" id="invRoNote" hidden></div>
         <div class="inv-top">
           <div class="inv-equip" id="invEquip"></div>
           <div class="inv-mid">
@@ -2752,6 +2758,7 @@ function renderAccounts(accounts) {
 
   const previousControlSelection = controlAccountSelect.value;
   controlAccountSelect.innerHTML = '';
+  const invItems = []; // Inventar: Java- UND Bedrock-Accounts (Bedrock nur zum Ansehen)
 
   accounts.forEach((acc, index) => {
     const row = document.createElement('div');
@@ -2902,6 +2909,10 @@ function renderAccounts(accounts) {
     `;
     accountListEl.appendChild(row);
 
+    // Inventar-Dropdown: alle Accounts (Bedrock mit Hinweis), weitere Server mit Servernamen dahinter
+    invItems.push([acc.username, isBedrock ? `${acc.username} (Bedrock)` : acc.username]);
+    conns.forEach((c) => invItems.push([c.key, isBedrock ? `${acc.username} (Bedrock, ${c.serverName})` : `${acc.username} (${c.serverName})`]));
+
     // Steuerungs-Dropdown: nur Java-Accounts (Bedrock hat keine Ingame-Steuerung),
     // weitere Server mit Servernamen dahinter
     if (!isBedrock) {
@@ -2923,7 +2934,7 @@ function renderAccounts(accounts) {
   if (Array.from(controlAccountSelect.options).some((o) => o.value === previousControlSelection)) {
     controlAccountSelect.value = previousControlSelection;
   }
-  syncInvAccountSelect();
+  syncInvAccountSelect(invItems);
   openAutoChatPanels.forEach((username) => {
     const el = document.getElementById('autochat-' + username);
     if (el) el.style.display = 'block';
@@ -3578,7 +3589,7 @@ function slotHtml(it, slot) {
     ? `${it.custom ? `„${it.custom}“ – ` : ''}${it.label}${it.count > 1 ? ` (${it.count})` : ''}` +
       (it.enchants && it.enchants.length ? `\n${it.enchants.map((e) => e.label || e.name).join('\n')}` : '')
     : (EQUIP_LABEL[slot] || (slot >= 36 && slot <= 44 ? `Schnellleiste ${slot - 35} – klicken, um ihn in die Hand zu nehmen` : ''));
-  const drag = it && !(invData && invData.cursor);
+  const drag = it && !(invData && (invData.cursor || invData.readOnly));
   return `<div class="${cls.join(' ')}" data-slot="${slot}" draggable="${drag ? 'true' : 'false'}" title="${escapeHtml(title)}">${inner}</div>`;
 }
 
@@ -3591,6 +3602,14 @@ function invIconFail(img) {
 
 function renderInventory() {
   if (!invData) return;
+  invBody.classList.toggle('readonly', !!invData.readOnly);
+  const roNote = document.getElementById('invRoNote');
+  roNote.hidden = !invData.readOnly;
+  roNote.textContent = invData.readOnly
+    ? (invData.waitingForServer
+      ? 'Bedrock-Account: Der Server hat das Inventar noch nicht geschickt.'
+      : 'Bedrock-Account: Items lassen sich hier nur ansehen (antippen bzw. anklicken für Name und Verzauberungen).')
+    : '';
   // Ein Dialog vom Server liegt wie im Spiel über allem
   const dlg = invData.dialog;
   document.getElementById('invDialog').hidden = !dlg;
@@ -3810,6 +3829,17 @@ function renderInvDetail() {
   if (it.durability) sub.push(`Haltbarkeit ${it.durability.left} / ${it.durability.max}`);
   const isHot = invSelected >= 36 && invSelected <= 44;
   const actions = [];
+  if (invData.readOnly) {
+    // Bedrock: nur ansehen
+    invDetail.innerHTML = `
+    <div class="d-name">${it.custom ? (it.customSegs ? lineHtml({ text: it.custom, segs: it.customSegs }) : `„${escapeHtml(it.custom)}“`) + ` <small>(${escapeHtml(it.label)})</small>` : escapeHtml(it.label)}</div>
+    ${it.enchants && it.enchants.length ? `<div class="d-ench">${it.enchants.map((e) => `<span class="${/curse/.test(e.name) ? 'curse' : ''}">${escapeHtml(e.label || e.name)}</span>`).join('')}</div>` : ''}
+    ${(it.lore || []).map((l) => lineHtml(l)).filter((h) => h.trim()).length ? `<div class="d-lore">${(it.lore || []).map((l) => lineHtml(l)).filter((h) => h.trim()).map((h) => `<span>${h}</span>`).join('')}</div>` : ''}
+    ${itemExtraHtml(it, { owner: `s${invSelected}` })}
+    <div class="d-sub">${escapeHtml(sub.join(' · ') || ' ')}</div>
+    <div class="d-actions"><button class="small ghost" onclick="invSelect(null)">Abwählen</button></div>`;
+    return;
+  }
   if (it.edible && invSelected !== 0 && invSelected !== 45) {
     actions.push(`<button class="small" onclick="invEat(${invSelected})">${/potion|bottle|milk/.test(it.name) ? 'Trinken' : 'Essen'}</button>`);
   }
@@ -3918,7 +3948,7 @@ function touchInput() {
 
 invBody.addEventListener('contextmenu', (e) => {
   const el = e.target.closest('#invNormal .slot[data-slot]');
-  if (!el || !invData || invData.window) return;
+  if (!el || !invData || invData.window || invData.readOnly) return;
   const slot = Number(el.dataset.slot);
   if (!(slot >= 0)) return;
   e.preventDefault();
@@ -3932,6 +3962,11 @@ invBody.addEventListener('click', (e) => {
   if (!el || !invData || invBusy) return;
   const slot = Number(el.dataset.slot);
   if (!(slot >= 0)) return; // Bild in der Rezeptliste
+  if (invData.readOnly) {
+    // Bedrock: nur ansehen - antippen zeigt die Details, nochmal antippen schließt sie
+    invSelect(invSelected === slot || !invData.slots[slot] ? null : slot);
+    return;
+  }
   if (invData.cursor) {
     // Item hängt an der Maus: mit der Maus direkt ablegen, am Handy erst fragen wie
     if (!touchInput()) invClick(slot, 0);
@@ -3949,7 +3984,7 @@ invBody.addEventListener('click', (e) => {
 });
 invBody.addEventListener('dragstart', (e) => {
   const el = e.target.closest('.slot[data-slot]');
-  if (!el || !(Number(el.dataset.slot) >= 0)) return;
+  if (!el || !(Number(el.dataset.slot) >= 0) || (invData && invData.readOnly)) return;
   invDragFrom = Number(el.dataset.slot);
   e.dataTransfer.effectAllowed = 'move';
   try { e.dataTransfer.setData('text/plain', String(invDragFrom)); } catch (err) { /* egal */ }
@@ -4206,7 +4241,14 @@ function renderDialog(d) {
     return;
   }
   dlgShownSeq = d.seq;
-  document.getElementById('dlgTitle').innerHTML = dlgPlain(d.title) ? lineHtml(d.title) : 'Fenster vom Server';
+  document.getElementById('dlgTitle').innerHTML = dlgPlain(d.title) ? lineHtml(d.title) : (d.bedrock ? 'Formular vom Server' : 'Fenster vom Server');
+  // Bedrock-Formular: Schließen wie das X im Spiel (der Server bekommt das mit), Java-Dialog: nur hier ausblenden
+  const hideBtn = document.getElementById('dlgHideBtn');
+  hideBtn.textContent = d.bedrock ? '✕ Schließen' : '✕ Ausblenden';
+  hideBtn.title = d.bedrock ? 'Schließt das Formular wie das X im Spiel – der Server bekommt das mit' : 'Nur hier ausblenden – der Server bekommt davon nichts mit';
+  document.getElementById('dlgHint').textContent = d.bedrock
+    ? 'Formular vom Server (Bedrock). Die Knöpfe machen dasselbe wie im Spiel.'
+    : 'Fenster vom Server (Dialog). Die Knöpfe machen dasselbe wie im Spiel.';
   const note = document.getElementById('dlgNote');
   note.hidden = !(d.unsupported && d.unsupported.length);
   note.textContent = note.hidden ? '' : `Nicht alles davon kann das Dashboard anzeigen: ${d.unsupported.join(', ')}`;
@@ -4224,8 +4266,10 @@ function renderDialog(d) {
     const style = `style="max-width:${DLG_LABEL_WIDTH(i.width)}px"`;
     const key = escapeHtml(i.key || '');
     const label = (show) => (show && dlgPlain(i.label) ? `<label class="dlg-label" for="${id}">${lineHtml(i.label)}</label>` : '');
+    if (i.kind === 'label') return `<div class="dlg-text${i.label && i.label.header ? ' dlg-header' : ''}">${lineHtml(i.label)}</div>`; // Bedrock: Text zwischen den Feldern
     if (i.kind === 'text') {
-      const attrs = `id="${id}" data-key="${key}" data-kind="text" maxlength="${Number(i.maxLength) || 32}" ${style} aria-label="${escapeHtml(dlgPlain(i.label) || i.key)}"`;
+      const ph = i.placeholder ? ` placeholder="${escapeHtml(i.placeholder)}"` : '';
+      const attrs = `id="${id}" data-key="${key}" data-kind="text" maxlength="${Number(i.maxLength) || 32}" ${style}${ph} aria-label="${escapeHtml(dlgPlain(i.label) || i.key)}"`;
       return `<div class="dlg-field">${label(i.labelVisible)}${i.multiline
         ? `<textarea ${attrs} rows="${Math.max(2, Math.min(8, Number(i.maxLines) || 4))}">${escapeHtml(i.initial)}</textarea>`
         : `<input type="text" ${attrs} value="${escapeHtml(i.initial)}" autocomplete="off" />`}</div>`;
@@ -4271,6 +4315,7 @@ function dlgValues() {
     const k = el.dataset.key;
     if (el.dataset.kind === 'boolean') v[k] = el.checked;
     else if (el.dataset.kind === 'range') v[k] = Number(el.value);
+    else if (el.dataset.kind === 'option' && invData && invData.dialog && invData.dialog.bedrock) v[k] = Number(el.value);
     else v[k] = el.value;
   }
   return v;
@@ -4362,7 +4407,7 @@ async function loadInventory(force = false) {
   const key = invAccountSelect.value;
   if (!key) {
     invBody.hidden = true;
-    invStatus.textContent = 'Kein Java-Account vorhanden.';
+    invStatus.textContent = 'Kein Account vorhanden.';
     vehicleHint.hidden = true;
     renderPosition(null);
     return;
@@ -4406,19 +4451,29 @@ async function loadInventory(force = false) {
   invTimer = setTimeout(loadInventory, delay);
 }
 
-// Beide Auswahlfelder (Bewegung und Inventar) zeigen immer denselben Account
-function syncInvAccountSelect() {
-  const want = Array.from(controlAccountSelect.options).map((o) => `${o.value}|${o.textContent}`).join(',');
+// Bewegung und Inventar zeigen denselben Account - außer bei Bedrock: den gibt es nur im
+// Inventar (zum Ansehen), die Bewegung bleibt dann beim zuletzt gewählten Java-Account
+let invAccountItems = [];
+const isControlKey = (k) => Array.from(controlAccountSelect.options).some((o) => o.value === k);
+function syncInvAccountSelect(items) {
+  if (items) invAccountItems = items;
+  const prev = invAccountSelect.value;
+  const want = invAccountItems.map(([v, t]) => `${v}|${t}`).join(',');
   if (invAccountSelect.dataset.items !== want) {
-    invAccountSelect.innerHTML = controlAccountSelect.innerHTML;
+    invAccountSelect.innerHTML = invAccountItems.map(([v, t]) => `<option value="${escapeHtml(v)}">${escapeHtml(t)}</option>`).join('');
     invAccountSelect.dataset.items = want;
   }
-  if (invAccountSelect.value !== controlAccountSelect.value) invAccountSelect.value = controlAccountSelect.value;
+  const known = (k) => invAccountItems.some(([v]) => v === k);
+  // Bedrock bleibt gewählt, sonst folgt das Inventar der Bewegung
+  if (prev && known(prev) && !isControlKey(prev)) invAccountSelect.value = prev;
+  else if (known(controlAccountSelect.value)) invAccountSelect.value = controlAccountSelect.value;
+  else if (prev && known(prev)) invAccountSelect.value = prev;
   if (invAccountSelect.value !== invLoadedKey) accountChangedForInventory();
 }
 let invLoadedKey = null;
 function accountChangedForInventory() {
   invLoadedKey = invAccountSelect.value;
+  dlgShownSeq = null; // anderer Account: Dialog/Formular immer neu aufbauen (Nummern zählen pro Account)
   renderPosition(null); // bis die Daten des neuen Accounts da sind
   invSelected = null;
   invRaw = '';
@@ -4436,7 +4491,7 @@ controlAccountSelect.addEventListener('change', () => {
   accountChangedForInventory();
 });
 invAccountSelect.addEventListener('change', () => {
-  controlAccountSelect.value = invAccountSelect.value;
+  if (isControlKey(invAccountSelect.value)) controlAccountSelect.value = invAccountSelect.value;
   accountChangedForInventory();
 });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') loadInventory(true); });

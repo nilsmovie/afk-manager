@@ -82,7 +82,8 @@ module.exports = {
     await t.api('POST', '/api/users', { username: 'paul', password: 'geheim123', role: 'user', allowedAccounts: ['alpha'] })
     t.chk('User: eigenes Inventar', (await t.api('GET', '/api/inventory/alpha', undefined, 'paul')).status === 200)
     t.chk('User: fremdes Inventar verboten', (await t.api('GET', '/api/inventory/bravo', undefined, 'paul')).status === 403 && (await t.api('POST', '/api/inventory/bravo/drop', { slot: 9 }, 'paul')).status === 403)
-    t.chk('Bedrock: klare Meldung', /Bedrock/.test((await t.api('GET', '/api/inventory/.bed')).data.error || ''))
+    // Ansehen geht bei Bedrock (Szenario 58), Verschieben usw. nicht - mit klarer Meldung
+    t.chk('Bedrock: klare Meldung', /Bedrock/.test((await t.api('POST', '/api/inventory/.bed/move', { from: 9, to: 10 })).data.error || ''))
     const e = (await t.api('GET', '/api/audit')).data.entries
     t.chk('Protokoll: Droppen mit Item', e.some((x) => x.action === 'Item gedroppt' && x.target === 'alpha' && /1× Eichenstamm/.test(x.detail)), e.slice(0, 8))
     t.chk('Protokoll: Craften', e.some((x) => x.action === 'Gecraftet' && /12× Eichenholzbretter/.test(x.detail)))
