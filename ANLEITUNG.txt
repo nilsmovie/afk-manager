@@ -217,11 +217,11 @@ Gut zu wissen:
    auch bei Bedrock (siehe "Bedrock-Accounts im Inventar" weiter unten).
  - Rechts im Dashboard: Live-Chat (über den gewählten Account schreiben),
    "Bewegung" (Laufen, Springen, Schleichen, Klicks, Absteigen) und "Inventar".
-   Wählst du in einem der drei einen Java-Account, ist er in den anderen beiden
-   auch gewählt (im Chat nur, wenn der Account auf dem gerade gezeigten
-   Chat-Server ist). Bedrock-Accounts bleiben in ihrem Feld: Wählst du im Chat
-   oder beim Inventar einen Bedrock-Account ("Name (Bedrock)"), bleiben die
-   anderen beim zuletzt gewählten Java-Account.
+   Wählst du in einem der drei einen Account, ist er in den anderen auch
+   gewählt (im Chat nur, wenn der Account auf dem gerade gezeigten Chat-Server
+   ist). Bedrock-Accounts ("Name (Bedrock)") wandern zwischen Chat und Inventar
+   mit - die Bewegung gibt es nur für Java und bleibt dann beim zuletzt
+   gewählten Java-Account.
  - Popups im Chat: Stellen, an denen im Spiel beim Draufzeigen ein Kästchen
    erscheint (z.B. Rang oder Clan am Namen, ein gezeigtes Item, ein Spieler),
    sind im Chat gepunktet unterstrichen. Mit der Maus draufzeigen bzw. am
