@@ -171,6 +171,12 @@ module.exports = {
     t.chk('Trichter: 5 Plätze, klickbar', w && w.type === 'hopper' && w.inventoryStart === 5 && w.clickable === true, w && w.type)
     c.emit('container_close', { window_id: 7, window_type: 'hopper', server: true })
     t.chk('Server schließt das Fenster', (await t.api('GET', '/api/inventory/.eins')).data.window === null)
+    const zu3 = c.pakete.filter((p) => p[0] === 'container_close').map((p) => p[1])
+    t.chk('Server schließt: Bestätigung zurück (wie das Spiel, sonst öffnet Geyser nichts mehr)', zu3.length === 3 && zu3[2].window_id === 7 && zu3[2].window_type === 'hopper' && zu3[2].server === false, zu3)
+    c.emit('container_close', { window_id: 7, window_type: 'hopper', server: false })
+    c.emit('container_close', { window_id: 'first', window_type: 'container', server: true })
+    const zu4 = c.pakete.filter((p) => p[0] === 'container_close').map((p) => p[1])
+    t.chk('Echo vom Server (server=false) -> keine Antwort; auch unbekanntes Fenster wird bestätigt', zu4.length === 4 && zu4[3].window_id === 'first' && zu4[3].server === false, zu4)
     c.emit('container_open', { window_id: 8, window_type: 'furnace', coordinates: { x: 3, y: 3, z: 3 }, runtime_entity_id: -1n })
     c.emit('inventory_content', { window_id: 8, input: [item(304, 1, 90), LUFT, LUFT], container: { container_id: 'furnace_ingredient' }, storage_item: LUFT })
     w = (await t.api('GET', '/api/inventory/.eins')).data.window
@@ -232,7 +238,9 @@ module.exports = {
       // Server bricht ab und öffnet die nächste Seite
       c.emit('inventory_slot', { window_id: 'ui', slot: 0, item: LUFT })
       c.emit('block_entity_data', { position: { x: 11, y: 64, z: -5 }, nbt: nbt.comp({ CustomName: nbt.string('§2Seite 2') }) })
+      const zb = c.pakete.filter((x) => x[0] === 'container_close').length
       c.emit('container_close', { window_id: 9, window_type: 'container', server: true })
+      t.chk(`Browser ${ww}: Schließen vom Server bestätigt`, c.pakete.filter((x) => x[0] === 'container_close').length === zb + 1 && c.pakete.filter((x) => x[0] === 'container_close').pop()[1].window_id === 9)
       c.emit('container_open', { window_id: 10, window_type: 'container', coordinates: { x: 11, y: 64, z: -5 }, runtime_entity_id: -1n })
       c.emit('inventory_content', { window_id: 10, input: menu, container: { container_id: 'container' }, storage_item: LUFT })
       await neu()

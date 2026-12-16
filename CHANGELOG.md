@@ -2,6 +2,10 @@
 
 ## Bedrock: Truhen-Menüs, Leben und Hunger (Dezember 2026)
 
+- Fix: Schließt der Server ein Fenster (`container_close` mit `server=true`), schickt der Account jetzt
+  wie das echte Spiel eine Bestätigung zurück. Geyser wartet darauf - ohne sie öffnete sich nach dem
+  ersten vom Server geschlossenen Menü kein weiteres mehr (bis zum nächsten Einloggen).
+
 - `bedrock-inventar.js`: Fenster vom Server (Geyser-Platzhalter-Truhe): Titel aus `block_entity_data`
   (`CustomName` an der Stelle aus `container_open`), Inhalt aus `inventory_content`/`inventory_slot`
   mit der Fensternummer (auch wenn er vor dem Öffnen kommt), Item an der Maus aus Fenster `ui`
