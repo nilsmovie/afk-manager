@@ -4383,7 +4383,11 @@ function connectBedrockClient(username, acc, route) {
   attempt.ref = client;
   // Inventar und Formulare fuers Dashboard (gehoert zu genau diesem Client)
   client.__afkView = MC_BEDROCK_INVENTORY
-    ? bedrockInventar.track(client, { onLog: (m) => console.log(`[${username}] [Bedrock] ${m}`) })
+    ? bedrockInventar.track(client, {
+      onLog: (m) => console.log(`[${username}] [Bedrock] ${m}`),
+      // Kartenbilder in denselben Speicher wie bei Java (Geyser nutzt die Nummern der Java-Karten)
+      onMap: (m) => { try { mapStore.applyRgba(connServerId(username), m); } catch (e) { /* kaputtes Bild */ } },
+    })
     : null;
   broadcastAccountList();
   // Xbox-/Microsoft-Login fertig (z.B. Code eingegeben) - die Verbindung zum Server kommt danach
@@ -5492,6 +5496,7 @@ app.get('/api/inventory/:username', requireAccountAccess, (req, res) => {
     try {
       const snap = view.snapshot();
       snap.dialog = view.formSnapshot();
+      addMapVersions(snap, connServerId(req.params.username));
       return res.json(snap);
     } catch (e) {
       return res.status(500).json({ error: e.message });

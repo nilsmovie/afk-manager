@@ -56,6 +56,25 @@ function chunk(type, data) {
   crc.writeUInt32BE(crc32(td));
   return Buffer.concat([len, td, crc]);
 }
+// PNG aus RGBA-Bildpunkten (128x128)
+function encodePngRgba(rgba) {
+  const raw = Buffer.alloc((SIZE * 4 + 1) * SIZE);
+  for (let y = 0; y < SIZE; y++) {
+    const row = y * (SIZE * 4 + 1);
+    raw[row] = 0;
+    raw.set(rgba.subarray(y * SIZE * 4, (y + 1) * SIZE * 4), row + 1);
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(SIZE, 0);
+  ihdr.writeUInt32BE(SIZE, 4);
+  ihdr.set([8, 6, 0, 0, 0], 8);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', zlib.deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
 function encodePng(colors) {
   const raw = Buffer.alloc((SIZE * 4 + 1) * SIZE);
   for (let y = 0; y < SIZE; y++) {
@@ -117,7 +136,8 @@ function createMapStore(opts = {}) {
     }
     let e = maps.get(id);
     if (!e && create) {
-      e = { colors: new Uint8Array(SIZE * SIZE), version: 0, png: null, pngVersion: 0 };
+      // Bildpunkte als RGBA: Java-Karten kommen als Farbnummern, Bedrock-Karten (Geyser) schon als Farben
+      e = { rgba: new Uint8Array(SIZE * SIZE * 4), version: 0, png: null, pngVersion: 0 };
       maps.set(id, e);
       if (maps.size > maxPerServer) maps.delete(maps.keys().next().value); // die am längsten nicht geänderte
     }
@@ -139,13 +159,41 @@ function createMapStore(opts = {}) {
     if (!data || typeof data.length !== 'number' || data.length < cols * rows) return;
     const e = entry(serverId, id, true);
     for (let y = 0; y < rows; y++) {
-      for (let x = 0; x < cols; x++) e.colors[(y0 + y) * SIZE + x0 + x] = data[y * cols + x];
+      for (let x = 0; x < cols; x++) {
+        const c = (data[y * cols + x] & 0xff) * 4;
+        const o = ((y0 + y) * SIZE + x0 + x) * 4;
+        e.rgba[o] = PALETTE[c];
+        e.rgba[o + 1] = PALETTE[c + 1];
+        e.rgba[o + 2] = PALETTE[c + 2];
+        e.rgba[o + 3] = PALETTE[c + 3];
+      }
     }
+    touch(serverId, id, e);
+  }
+  function touch(serverId, id, e) {
     e.version = ++counter;
     // nach hinten (zuletzt geändert = zuletzt weggeworfen)
     const maps = servers.get(serverId);
     maps.delete(id);
     maps.set(id, e);
+  }
+  // Bild von einem Bedrock-Account: { map_id, x, y, width, height, rgba } (siehe bedrock-tuning.js)
+  function applyRgba(serverId, m) {
+    if (!m) return;
+    const id = Number(m.map_id);
+    if (!Number.isInteger(id) || id < 0 || id > 0x7fffffff) return;
+    const w = Number(m.width) || 0;
+    const h = Number(m.height) || 0;
+    const x0 = Number(m.x) || 0;
+    const y0 = Number(m.y) || 0;
+    const px = m.rgba;
+    if (w <= 0 || h <= 0 || x0 < 0 || y0 < 0 || x0 + w > SIZE || y0 + h > SIZE) return;
+    if (!px || typeof px.length !== 'number' || px.length < w * h * 4) return;
+    const e = entry(serverId, id, true);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w * 4; x++) e.rgba[((y0 + y) * SIZE + x0) * 4 + x] = px[(y * w) * 4 + x];
+    }
+    touch(serverId, id, e);
   }
 
   return {
@@ -158,6 +206,7 @@ function createMapStore(opts = {}) {
       });
     },
     apply,
+    applyRgba,
     // Stand einer Karte (0 = Bild noch nicht bekannt)
     version(serverId, id) {
       const e = entry(serverId, id, false);
@@ -167,7 +216,7 @@ function createMapStore(opts = {}) {
       const e = entry(serverId, id, false);
       if (!e || !e.version) return null;
       if (!e.png || e.pngVersion !== e.version) {
-        e.png = encodePng(e.colors);
+        e.png = encodePngRgba(e.rgba);
         e.pngVersion = e.version;
       }
       return e.png;
@@ -175,4 +224,4 @@ function createMapStore(opts = {}) {
   };
 }
 
-module.exports = { createMapStore, mapIdOf, encodePng, PALETTE, BASE_COLORS };
+module.exports = { createMapStore, mapIdOf, encodePng, encodePngRgba, PALETTE, BASE_COLORS };

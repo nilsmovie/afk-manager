@@ -94,6 +94,7 @@ if (client) {
   const fwdCtx = {}
   for (const name of Array.isArray(cfg.forward) ? cfg.forward : []) {
     client.on(name, (data) => {
+      tuning.noteMapItems(client, name, data) // welche Karten der Filter durchlassen soll
       const slim = tuning.slimEvent(name, data, fwdCtx)
       if (slim !== null && slim !== undefined) post({ type: 'event', name, data: slim })
     })

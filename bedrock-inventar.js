@@ -20,7 +20,7 @@ try { NAMES = require('./bedrock-namen') } catch (e) { NAMES = {} }
 // (bedrockTuning.slimEvent), ebenso von block_entity_data nur Blöcke mit eigenem Namen.
 const PACKETS = ['item_registry', 'inventory_content', 'inventory_slot', 'player_hotbar', 'modal_form_request', 'clientbound_close_form',
   'start_game', 'update_attributes', 'block_entity_data', 'container_open', 'container_close', 'item_stack_response',
-  'move_player', 'change_dimension']
+  'move_player', 'change_dimension', 'clientbound_map_item_data']
 
 const SLOT_COUNT = 46 // wie bei Java: 0 Ergebnis, 1-4 Crafting, 5-8 Rüstung, 9-35 Inventar, 36-44 Schnellleiste, 45 Zweithand
 const MAX_FORM_JSON = 64 * 1024
@@ -257,6 +257,23 @@ function itemInfo (raw, slot, names) {
   }
   if (/(^|_)shulker_box$/.test(name)) {
     try { info.contents = shulkerContents(nbt) } catch (e) { /* ohne Inhalt */ }
+  }
+  // Karte: Geyser schreibt die Nummer der Java-Karte als "map_uuid" ins Item, das Bild kommt per
+  // clientbound_map_item_data (siehe track) - das Dashboard zeigt es wie bei Java
+  if (/(^|_)map$/.test(name) && name !== 'map') {
+    const id = tuning.mapIdOfRaw(raw)
+    if (id !== undefined) info.map = { id }
+  }
+  // Spielerkopf: Geyser schickt keinen Skin, nur bei Köpfen ohne eigenen Namen den Namen des Spielers
+  // ("<Name>'s Head" - der Account meldet sich auf Englisch an; ein eigener Name wäre kursiv)
+  if (name === 'player_head' && info.custom) {
+    const m = /^([A-Za-z0-9_]{1,16})'s Head$/.exec(info.custom)
+    const italic = Array.isArray(info.customSegs) && info.customSegs.some((sg) => sg.i)
+    if (m && !italic) {
+      info.head = { name: m[1] }
+      delete info.custom
+      delete info.customSegs
+    }
   }
   return info
 }
@@ -504,6 +521,11 @@ function track (client, opts = {}) {
     const yaw = Number.isFinite(p.yaw) ? Math.PI - (p.yaw * Math.PI) / 180 : null // wie mineflayer
     state.position = { x, y: y - EYE_HEIGHT, z, yaw }
   })
+  on('clientbound_map_item_data', (p) => {
+    if (p && p.rgba && opts.onMap) opts.onMap(p)
+  })
+  // welche Karten der Paketfilter durchlassen soll (ohne eigenen Thread liest der Filter hier mit)
+  for (const n of ['inventory_content', 'inventory_slot', 'container_close']) client.on(n, (p) => tuning.noteMapItems(client, n, p))
   on('change_dimension', (p) => {
     if (DIMENSIONS[p.dimension]) state.dimension = DIMENSIONS[p.dimension]
     state.position = null // die neue kommt gleich mit move_player
