@@ -140,6 +140,12 @@ module.exports = {
     t.chk('Truhe wird ausgeliefert', x.status === 200, x.status)
     x = await holen('enchanted_golden_apple')
     t.chk('Verzauberter Apfel wird ausgeliefert', x.status === 200, x.status)
+    // Die Zuordnung wird alle 30 s geprüft - auch danach noch da (früher ging sie bei jedem zweiten
+    // Mal verloren: gebaute Bilder, nach denen dann zum ersten Mal gefragt wurde, fehlten bis zum Neustart)
+    await t.warte(31000)
+    t.chk('Nach 30 s: Bett (gebautes Bild, zum ersten Mal gefragt) wird ausgeliefert', (await holen('red_bed')).status === 200)
+    await t.warte(31000)
+    t.chk('Nach 60 s: Pfeil (gebautes Bild, zum ersten Mal gefragt) wird ausgeliefert', (await holen('tipped_arrow')).status === 200)
 
     // Kaputte oder bösartige Zuordnung wird ignoriert
     fs.writeFileSync(path.join(out, 'icons.json'), JSON.stringify({ version: 1, items: { boese: '../../users.json', boese2: 'made/../../users.json', oak_slab: 'block/oak_planks.png' } }))

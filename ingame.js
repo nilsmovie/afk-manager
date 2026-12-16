@@ -210,18 +210,23 @@ let iconMap = { checked: 0, version: 0, data: null };
 function iconState() {
   if (Date.now() - iconMap.checked < 30 * 1000) return iconMap;
   let version = 0;
-  let data = null;
+  let items = null; // Zuordnung Name -> Bild aus icons.json ("items")
   try {
     const file = path.join(ICONS_DIR, 'icons.json');
     const st = fs.statSync(file);
     version = Math.floor(st.mtimeMs / 1000);
-    data = version === iconMap.version && iconMap.data ? iconMap.data : JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (version === iconMap.version && iconMap.data) {
+      items = iconMap.data; // unverändert: die schon gelesene Zuordnung behalten
+    } else {
+      const j = JSON.parse(fs.readFileSync(file, 'utf8'));
+      items = j && typeof j === 'object' && j.items && typeof j.items === 'object' ? j.items : null;
+    }
   } catch (e) {
     try { version = Math.floor(fs.statSync(path.join(ICONS_DIR, 'item')).mtimeMs / 1000); } catch (e2) { version = 0; }
-    data = null;
+    items = null;
   }
   if (version !== iconMap.version) iconCache.clear(); // neue Bilder -> neu suchen
-  iconMap = { checked: Date.now(), version, data: data && typeof data === 'object' && data.items && typeof data.items === 'object' ? data.items : null };
+  iconMap = { checked: Date.now(), version, data: items };
   return iconMap;
 }
 // Ändert sich, wenn "npm run bilder" neu lief (damit der Browser neue Bilder lädt)
