@@ -365,12 +365,59 @@ function loadUsers() {
         role: u.role === 'owner' || u.role === 'admin' ? u.role : 'user',
         // Nur fuer role 'user' relevant: welche Minecraft-Accounts sichtbar/bedienbar sind
         allowedAccounts: Array.isArray(u.allowedAccounts) ? u.allowedAccounts : [],
+        // Nur fuer role 'user': Discord-Nutzer/-Rollen, die diese Accounts im Discord bedienen duerfen
+        ...(u.role !== 'owner' && u.role !== 'admin' ? discordLinkOf(u) : {}),
       }));
     } catch (e) {
       console.error(`Fehler beim Laden von ${file}:`, e.message);
     }
   }
   return [];
+}
+
+// ---------- Discord-Verknuepfung (nur Rolle "user") ----------
+// Wer im Discord diese Nutzer-ID oder eine dieser Rollen hat, darf die Accounts dieses
+// Dashboard-Nutzers im Bot-Kanal bedienen (!start, !stop, !mc, !list, Start-Knopf) - nicht mehr.
+const DISCORD_ID_RE = /^\d{17,20}$/;
+const MAX_DISCORD_IDS = 10;
+// Liste aus Array oder "1, 2 3" -> { ok: [...] } oder { error }
+function parseDiscordIds(value, what) {
+  if (value === undefined || value === null) return { ok: null }; // nicht angegeben: nicht aendern
+  const list = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[\s,;]+/) : null;
+  if (!list) return { error: `${what}: ungültige Angabe` };
+  const ids = [...new Set(list.map((x) => String(x).trim()).filter(Boolean))];
+  const bad = ids.find((x) => !DISCORD_ID_RE.test(x));
+  if (bad !== undefined) return { error: `${what}: „${bad.slice(0, 30)}“ ist keine Discord-ID (17–20 Ziffern)` };
+  if (ids.length > MAX_DISCORD_IDS) return { error: `${what}: höchstens ${MAX_DISCORD_IDS}` };
+  return { ok: ids };
+}
+// Fuer Protokoll-Eintraege: ", Discord: Nutzer 123, Rolle 456"
+function discordLinkText(u) {
+  const l = discordLinkOf(u);
+  const parts = [...l.discordUserIds.map((x) => `Nutzer ${x}`), ...l.discordRoleIds.map((x) => `Rolle ${x}`)];
+  return parts.length ? `, Discord: ${parts.join(', ')}` : '';
+}
+// Welche Dashboard-Nutzer (Rolle user) sind mit diesem Discord-Mitglied verknuepft? ->
+// { names: Set der Minecraft-Accounts, via: ['max', ...] } oder null
+function discordLinkFor(discordUser, member) {
+  const uid = discordUser && discordUser.id ? String(discordUser.id) : '';
+  const hasRole = (ids) => ids.length > 0 && !!(member && member.roles && member.roles.cache &&
+    typeof member.roles.cache.some === 'function' && member.roles.cache.some((r) => r && ids.includes(String(r.id))));
+  const names = new Set();
+  const via = [];
+  for (const u of users) {
+    if (u.role !== 'user') continue;
+    const l = discordLinkOf(u);
+    if ((uid && l.discordUserIds.includes(uid)) || hasRole(l.discordRoleIds)) {
+      via.push(u.username);
+      for (const a of u.allowedAccounts) names.add(a);
+    }
+  }
+  return via.length ? { names, via } : null;
+}
+function discordLinkOf(u) {
+  const clean = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && DISCORD_ID_RE.test(x)).slice(0, MAX_DISCORD_IDS) : []);
+  return { discordUserIds: clean(u.discordUserIds), discordRoleIds: clean(u.discordRoleIds) };
 }
 
 function saveUsers() {
@@ -665,12 +712,17 @@ app.get('/api/users', requireAdmin, (req, res) => {
       username: u.username,
       role: u.role,
       allowedAccounts: u.allowedAccounts,
+      discordUserIds: u.role === 'user' ? (u.discordUserIds || []) : [],
+      discordRoleIds: u.role === 'user' ? (u.discordRoleIds || []) : [],
     }))
   );
 });
 
 app.post('/api/users', requireAdmin, async (req, res) => {
   const { username, password, role, allowedAccounts } = req.body || {};
+  const dUsers = parseDiscordIds((req.body || {}).discordUserIds, 'Discord-Nutzer-ID');
+  const dRoles = parseDiscordIds((req.body || {}).discordRoleIds, 'Discord-Rollen-ID');
+  if (dUsers.error || dRoles.error) return res.status(400).json({ error: dUsers.error || dRoles.error });
   if (!username || typeof username !== 'string' || !username.trim()) {
     return res.status(400).json({ error: 'Benutzername fehlt' });
   }
@@ -709,12 +761,13 @@ app.post('/api/users', requireAdmin, async (req, res) => {
     allowedAccounts: finalRole === 'user' && Array.isArray(allowedAccounts)
       ? allowedAccounts.filter((a) => typeof a === 'string')
       : [],
+    ...(finalRole === 'user' ? { discordUserIds: dUsers.ok || [], discordRoleIds: dRoles.ok || [] } : {}),
   };
   users.push(newUser);
   saveUsers();
-  auditWeb(req, 'Benutzer angelegt', newUser.username, `Rolle ${newUser.role}${newUser.allowedAccounts.length ? `, Accounts: ${newUser.allowedAccounts.join(', ')}` : ''}`);
+  auditWeb(req, 'Benutzer angelegt', newUser.username, `Rolle ${newUser.role}${newUser.allowedAccounts.length ? `, Accounts: ${newUser.allowedAccounts.join(', ')}` : ''}${discordLinkText(newUser)}`);
   securityNotice(`👤 Neuer Dashboard-Benutzer **${newUser.username}** (Rolle ${newUser.role}) angelegt von **${req.user.username}**`, loginClientIp(req), audit.deviceFromUA(req.headers['user-agent']));
-  res.json({ ok: true, username: newUser.username, role: newUser.role, allowedAccounts: newUser.allowedAccounts });
+  res.json({ ok: true, username: newUser.username, role: newUser.role, allowedAccounts: newUser.allowedAccounts, ...discordLinkOf(newUser) });
 });
 
 app.put('/api/users/:username', requireAdmin, async (req, res) => {
@@ -730,6 +783,9 @@ app.put('/api/users/:username', requireAdmin, async (req, res) => {
   const { password, allowedAccounts, role } = req.body || {};
   const changes = [];
   const roleBefore = target.role;
+  const dUsers = parseDiscordIds((req.body || {}).discordUserIds, 'Discord-Nutzer-ID');
+  const dRoles = parseDiscordIds((req.body || {}).discordRoleIds, 'Discord-Rollen-ID');
+  if (dUsers.error || dRoles.error) return res.status(400).json({ error: dUsers.error || dRoles.error });
 
   if (password) {
     if (typeof password !== 'string' || password.length < 8) {
@@ -753,21 +809,39 @@ app.put('/api/users/:username', requireAdmin, async (req, res) => {
     if (before !== after) changes.push(`Accounts: ${after || '(keine)'}`);
   }
 
+  if (target.role === 'user') {
+    const link = discordLinkOf(target);
+    if (dUsers.ok && dUsers.ok.join(',') !== link.discordUserIds.join(',')) {
+      target.discordUserIds = dUsers.ok;
+      changes.push(`Discord-Nutzer: ${dUsers.ok.join(', ') || '(keine)'}`);
+    }
+    if (dRoles.ok && dRoles.ok.join(',') !== link.discordRoleIds.join(',')) {
+      target.discordRoleIds = dRoles.ok;
+      changes.push(`Discord-Rollen: ${dRoles.ok.join(', ') || '(keine)'}`);
+    }
+  }
+
   // Nur der Owner darf Rollen aendern (admin <-> user), und nie zu/von "owner"
   if (role && req.user.role === 'owner' && (role === 'admin' || role === 'user') && target.role !== 'owner') {
     target.role = role;
-    if (role === 'admin') target.allowedAccounts = []; // Admins brauchen keine Einschraenkung
+    if (role === 'admin') {
+      target.allowedAccounts = []; // Admins brauchen keine Einschraenkung
+      // ... und bekommen ihre Discord-Rechte ueber DISCORD_ALLOWED_ROLE_IDS, nicht ueber die Verknuepfung
+      if ((target.discordUserIds || []).length || (target.discordRoleIds || []).length) changes.push('Discord-Verknüpfung entfernt');
+      delete target.discordUserIds;
+      delete target.discordRoleIds;
+    }
   }
   if (target.role !== roleBefore) changes.push(`Rolle ${roleBefore} -> ${target.role}`);
 
   saveUsers();
   if (changes.length) {
     auditWeb(req, 'Benutzer geändert', target.username, changes.join(', '));
-    if (changes.some((c) => c.startsWith('Passwort') || c.startsWith('Rolle'))) {
+    if (changes.some((c) => c.startsWith('Passwort') || c.startsWith('Rolle') || c.startsWith('Discord'))) {
       securityNotice(`👤 Dashboard-Benutzer **${target.username}** geändert von **${req.user.username}**: ${changes.join(', ')}`, loginClientIp(req), audit.deviceFromUA(req.headers['user-agent']));
     }
   }
-  res.json({ ok: true, username: target.username, role: target.role, allowedAccounts: target.allowedAccounts });
+  res.json({ ok: true, username: target.username, role: target.role, allowedAccounts: target.allowedAccounts, ...(target.role === 'user' ? discordLinkOf(target) : { discordUserIds: [], discordRoleIds: [] }) });
 });
 
 app.delete('/api/users/:username', requireAdmin, (req, res) => {
@@ -6184,8 +6258,10 @@ if (DISCORD_BOT_TOKEN && DISCORD_CHANNEL_ID) {
       // ---------- Bestehender Start-Button (bei "anderswo eingeloggt") ----------
       if (interaction.isButton() && interaction.customId.startsWith('start_')) {
         where = 'Start-Button';
-        if (await denyWithoutRole(interaction)) return;
         const username = interaction.customId.slice('start_'.length);
+        // Verknuepfte Discord-Mitglieder (siehe discordLinkFor) duerfen ihre eigenen Accounts starten
+        const link = hasAllowedRole(interaction.member) ? null : discordLinkFor(interaction.user, interaction.member);
+        if (!(link && link.names.has(connUser(username))) && await denyWithoutRole(interaction)) return;
         // ERST Discord antworten, DANN den Bot starten: Discord erlaubt nur 3 Sekunden fuer
         // die Antwort, sonst steht dort "Die Anwendung hat nicht rechtzeitig reagiert".
         // Der Start laeuft auch dann los, wenn die Antwort zu spaet kommt - aber NICHT, wenn
@@ -6200,7 +6276,7 @@ if (DISCORD_BOT_TOKEN && DISCORD_CHANNEL_ID) {
         });
         if (!otherInstance) {
           forgetElsewhereNotice(username, interaction.message.id);
-          auditDiscord(interaction.user, interaction.channel, 'Gestartet (Knopf)', username);
+          auditDiscord(interaction.user, interaction.channel, 'Gestartet (Knopf)', username, linkNote(link));
           requestBotStart(username, { manual: true, source: `über den Knopf (${interaction.user.username})` });
         }
         return;
@@ -6234,7 +6310,11 @@ if (DISCORD_BOT_TOKEN && DISCORD_CHANNEL_ID) {
     if (!connectionExists(key)) return { error: `${account.username} ist nicht auf ${sv.name}.`, account, server: sv };
     return { keys: [key], account, server: sv };
   };
-  const accountsHint = () => `Bekannte Accounts: ${accounts.map((a) => a.username).join(', ') || '(keine)'}` +
+  // Hinweis im Protokoll, ueber welchen Dashboard-Nutzer ein eingeschraenktes Mitglied handeln durfte
+  const linkNote = (link, detail = '') => (link ? `${detail ? `${detail} · ` : ''}als Dashboard-Nutzer ${link.via.map((v) => `„${v}“`).join(', ')}` : detail);
+  const accountsHint = (link = null) => (link
+    ? `Deine Accounts: ${[...link.names].filter((n) => accounts.some((a) => a.username === n)).join(', ') || '(keine)'}`
+    : `Bekannte Accounts: ${accounts.map((a) => a.username).join(', ') || '(keine)'}`) +
     (servers.length > 1 ? `\nWeitere Server: ${servers.filter((sv) => !sv.isDefault).map((sv) => `\`@${sv.id}\``).join(', ')} (z.B. \`Name@${servers[1].id}\`, \`Name@alle\`)` +
       (defaultServer.tag ? ` - Standardserver: \`Name\` oder \`Name@${defaultServer.tag}\`` : '') : '');
 
@@ -6255,11 +6335,26 @@ if (DISCORD_BOT_TOKEN && DISCORD_CHANNEL_ID) {
 
     // Rollen-Pruefung nur bei tatsaechlichen Befehlsversuchen (fangen mit "!" an),
     // damit normale Chat-Nachrichten im Kanal nicht faelschlicherweise abgewiesen werden
+    // Ohne erlaubte Rolle: mit einem Dashboard-Nutzer verknuepfte Mitglieder duerfen dessen Accounts
+    // bedienen (link = { names, via }) - nur !start, !stop, !mc und !list
+    let link = null;
     if (content.startsWith('!') && !hasAllowedRole(message.member)) {
-      auditDiscord(message.author, message.channel, 'Befehl abgelehnt (keine Berechtigung)', null, content.slice(0, 120));
-      message.reply('❌ Du hast keine Berechtigung, diese Befehle zu nutzen.').catch(() => {});
-      return;
+      link = discordLinkFor(message.author, message.member);
+      if (!link) {
+        auditDiscord(message.author, message.channel, 'Befehl abgelehnt (keine Berechtigung)', null, content.slice(0, 120));
+        message.reply('❌ Du hast keine Berechtigung, diese Befehle zu nutzen.').catch(() => {});
+        return;
+      }
+      const limitedOk = /^!(list|status)$/i.test(content) || /^!(start|stop)\s+\S/i.test(content) ||
+        content === DISCORD_COMMAND_PREFIX || content.startsWith(`${DISCORD_COMMAND_PREFIX} `);
+      if (!limitedOk) {
+        auditDiscord(message.author, message.channel, 'Befehl abgelehnt (nur eigene Accounts)', null, linkNote(link, content.slice(0, 120)));
+        message.reply(`❌ Das darfst du nicht. Du kannst deine Accounts starten, stoppen und darüber schreiben: \`!start Name\`, \`!stop Name\`, \`${DISCORD_COMMAND_PREFIX} Name Text\`.\n${accountsHint(link)}`).catch(() => {});
+        return;
+      }
     }
+    // Darf dieses Mitglied diesen Account bedienen?
+    const mayUse = (accountName) => !link || link.names.has(connUser(accountName));
 
     // ---------- !rename AlterName NeuerName ----------
     const renameMatch = content.match(/^!rename\s+(\S+)\s+(\S+)$/i);
@@ -6407,24 +6502,28 @@ if (DISCORD_BOT_TOKEN && DISCORD_CHANNEL_ID) {
       const target = startStopMatch[2].trim();
 
       if (target.toLowerCase() === 'all' || target.toLowerCase() === 'alle') {
-        if (accounts.length === 0) {
-          message.reply('Keine Accounts vorhanden.').catch(() => {});
+        // Alle Accounts auf allen Servern (wie "Alle starten/stoppen" im Dashboard) - verknuepfte
+        // Mitglieder: nur ihre eigenen
+        const keys = allConnKeys().filter((k) => mayUse(k));
+        if (keys.length === 0) {
+          message.reply(link ? `Du hast keine Accounts. ${accountsHint(link)}` : 'Keine Accounts vorhanden.').catch(() => {});
           return;
         }
-        // Alle Accounts auf allen Servern (wie "Alle starten/stoppen" im Dashboard)
-        allConnKeys().forEach((k) => {
+        keys.forEach((k) => {
           if (action === 'start') requestBotStart(k, { manual: true, source: `per „!start all“ von ${message.author.username}` });
           else stopByUser(k);
         });
-        auditDiscord(message.author, message.channel, action === 'start' ? 'Alle gestartet' : 'Alle gestoppt');
+        auditDiscord(message.author, message.channel, action === 'start' ? 'Alle gestartet' : 'Alle gestoppt', null,
+          linkNote(link, link ? keys.join(', ') : ''));
         message.react('✅').catch(() => {});
         return;
       }
 
       const resolved = resolveTarget(target);
-      if (resolved.error) {
+      if (resolved.error || (resolved.account && !mayUse(resolved.account.username))) {
+        if (!resolved.error) auditDiscord(message.author, message.channel, 'Befehl abgelehnt (nicht der eigene Account)', resolved.account.username, linkNote(link, content.slice(0, 120)));
         message.reply(
-          `❌ ${resolved.error} Beispiel: \`!${action} Accountname\`, \`!${action} Accountname@server\` oder \`!${action} all\`\n` + accountsHint()
+          `❌ ${resolved.error || `Den Account „${resolved.account.username}“ darfst du nicht bedienen.`} Beispiel: \`!${action} Accountname\`, \`!${action} Accountname@server\` oder \`!${action} all\`\n` + accountsHint(link)
         ).catch(() => {});
         return;
       }
@@ -6435,7 +6534,7 @@ if (DISCORD_BOT_TOKEN && DISCORD_CHANNEL_ID) {
       });
       auditDiscord(message.author, message.channel, action === 'start' ? 'Gestartet' : 'Gestoppt',
         resolved.all ? `${resolved.account.username}@alle` : resolved.keys[0],
-        resolved.all ? resolved.keys.join(', ') : '');
+        linkNote(link, resolved.all ? resolved.keys.join(', ') : ''));
       message.react('✅').catch(() => {});
       return;
     }
@@ -6457,10 +6556,11 @@ if (DISCORD_BOT_TOKEN && DISCORD_CHANNEL_ID) {
     const maybeAccount = parts[0];
     const resolved = resolveTarget(maybeAccount);
 
-    if (resolved.error || resolved.all) {
+    if (resolved.error || resolved.all || !mayUse(resolved.account.username)) {
+      if (!resolved.error && !resolved.all) auditDiscord(message.author, message.channel, 'Befehl abgelehnt (nicht der eigene Account)', resolved.account.username, linkNote(link));
       message.reply(
-        `❌ ${resolved.error || 'Bitte genau einen Server angeben (nicht @alle).'} Beispiel: \`${DISCORD_COMMAND_PREFIX} Accountname Hallo Leute\`` +
-        `${servers.length > 1 ? ` oder \`${DISCORD_COMMAND_PREFIX} Accountname@${servers[1].id} Hallo\`` : ''}\n` + accountsHint()
+        `❌ ${resolved.error || (resolved.all ? 'Bitte genau einen Server angeben (nicht @alle).' : `Über den Account „${resolved.account.username}“ darfst du nicht schreiben.`)} Beispiel: \`${DISCORD_COMMAND_PREFIX} Accountname Hallo Leute\`` +
+        `${servers.length > 1 ? ` oder \`${DISCORD_COMMAND_PREFIX} Accountname@${servers[1].id} Hallo\`` : ''}\n` + accountsHint(link)
       ).catch(() => {});
       return;
     }
@@ -6486,7 +6586,7 @@ if (DISCORD_BOT_TOKEN && DISCORD_CHANNEL_ID) {
       return;
     }
     logChat(targetUsername, `(von Discord, ${message.author.username}) ${chatText}`);
-    auditDiscord(message.author, message.channel, chatText.startsWith('/') ? 'Befehl gesendet' : 'Chat gesendet', targetUsername, `"${chatText}"`);
+    auditDiscord(message.author, message.channel, chatText.startsWith('/') ? 'Befehl gesendet' : 'Chat gesendet', targetUsername, linkNote(link, `"${chatText}"`));
     message.react('✅').catch(() => {});
   });
 

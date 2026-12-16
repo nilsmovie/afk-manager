@@ -1,5 +1,20 @@
 # Änderungen
 
+## Benutzer mit Discord verknüpfen (Dezember 2026)
+
+- Bei Benutzern mit Rolle User lassen sich in der Verwaltung optional Discord-Nutzer-IDs und/oder
+  Discord-Rollen-IDs eintragen (`discordUserIds`, `discordRoleIds` in `users.json`, je höchstens 10,
+  17–20 Ziffern). Wer im Discord diese ID bzw. Rolle hat, darf im Bot-Kanal genau die Accounts dieses
+  Benutzers bedienen, auch ohne Rolle aus `DISCORD_ALLOWED_ROLE_IDS`: `!start`/`!stop` (auch `all` = alle
+  eigenen, `Name@server`, `Name@alle`), `!mc`, `!list` und den Start-Knopf bei "anderswo eingeloggt".
+- `!add`, `!rename`, `!primary` und die Erweiterungen bleiben bei `DISCORD_ALLOWED_ROLE_IDS`
+  (`hasAllowedRole` unverändert). Hinweise nennen verknüpften Mitgliedern nur ihre eigenen Accounts.
+- Protokoll: Discord-Aktionen über eine Verknüpfung mit "als Dashboard-Nutzer „Name“", Abgelehntes
+  ("nur eigene Accounts", "nicht der eigene Account"), Änderungen der Verknüpfung beim Benutzer.
+  Wird ein Benutzer Admin, fällt die Verknüpfung weg.
+- Testhilfe: `t.discord.befehl`/`knopf` nehmen jetzt auch eine Discord-ID und eine Liste von Rollen-IDs.
+- Neues Szenario 62 (52 ok).
+
 ## Fix: Gebaute Item-Bilder (Köpfe, Truhen, Betten …) fehlten zeitweise (Dezember 2026)
 
 - `ingame.iconState` prüft `icons.json` alle 30 s. War die Datei unverändert, wurde die schon gelesene

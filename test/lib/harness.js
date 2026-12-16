@@ -582,14 +582,16 @@ const t = {
       fakeDiscord.emit('messageCreate', { id: 'b' + (++fremdZaehler), author: { bot: true, id: 'anderer-bot', username: 'Anderer' }, channelId: kanal, channel: { id: kanal, name: kanal }, content: text })
     },
     text: (m) => [m.content || '', ...(m.embeds || []).map((e) => `${e.title || ''} ${e.description || ''}`)].join(' '),
-    befehl (content, { rollen = true, autor = 'tester', kanal = 'BEFEHLE' } = {}) {
+    // rollen: true/false (hat bzw. hat keine der erlaubten Rollen) oder eine Liste von Rollen-IDs;
+    // id: Discord-Nutzer-ID (Standard "u-<autor>")
+    befehl (content, { rollen = true, autor = 'tester', kanal = 'BEFEHLE', id } = {}) {
       const antworten = []
       const reaktionen = []
       const befehlId = 'u' + (++fremdZaehler)
       fakeDiscord.emit('messageCreate', {
         id: befehlId,
-        author: { bot: false, id: 'u-' + autor, username: autor },
-        member: { roles: { cache: { some: () => rollen } } },
+        author: { bot: false, id: id || 'u-' + autor, username: autor },
+        member: { roles: { cache: { some: (fn) => (Array.isArray(rollen) ? rollen.some((r) => fn({ id: r })) : rollen) } } },
         channelId: kanal,
         channel: { id: kanal, name: kanal },
         content,
@@ -602,15 +604,15 @@ const t = {
       })
       return { antworten, reaktionen }
     },
-    knopf (customId, message, { rollen = true, autor = 'tester' } = {}) {
+    knopf (customId, message, { rollen = true, autor = 'tester', id } = {}) {
       const antworten = []
       fakeDiscord.emit('interactionCreate', {
         isButton: () => true,
         isStringSelectMenu: () => false,
         isModalSubmit: () => false,
         customId,
-        user: { id: 'u-' + autor, username: autor },
-        member: { roles: { cache: { some: () => rollen } } },
+        user: { id: id || 'u-' + autor, username: autor },
+        member: { roles: { cache: { some: (fn) => (Array.isArray(rollen) ? rollen.some((r) => fn({ id: r })) : rollen) } } },
         channel: { id: message.channelId, name: message.channelId },
         message: { id: message.id, content: message.content },
         update: async (p) => antworten.push(p),
