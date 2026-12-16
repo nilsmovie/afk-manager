@@ -22,5 +22,8 @@
   },
   "optionalDependencies": {
     "@roamhq/wrtc": "0.10.0"
+  },
+  "allowScripts": {
+    "raknet-native": true
   }
 }
