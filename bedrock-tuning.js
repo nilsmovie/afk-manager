@@ -75,6 +75,45 @@ function keepIds (version, names, { quiet = false } = {}) {
 // gebraucht werden: die Spieler-Nummer steht gleich hinter dem Kopf (varint) - fremde werden
 // verworfen, ohne sie zu lesen (move_player kommt bei vielen Spielern sehr oft).
 const OWN_ONLY_PACKETS = ['move_player']
+// Karten: Geyser schickt die Bilder aller Karten, die der Account sieht (auch in Rahmen am Spawn).
+// Gebraucht werden nur die aus dem eigenen Inventar - die Kartennummer steht gleich hinter dem Kopf.
+const MAP_PACKETS = ['clientbound_map_item_data']
+const zigzag = (v) => (v % 2 === 0 ? v / 2 : -(v + 1) / 2)
+// Kartennummer eines Bedrock-Items (Geyser: NBT "map_uuid" = Nummer der Java-Karte)
+function mapIdOfRaw (it) {
+  const ex = it && it.extra
+  if (!ex || !ex.has_nbt || ex.has_nbt === 'false' || !ex.nbt) return undefined
+  try {
+    const n = ex.nbt.nbt !== undefined ? ex.nbt.nbt : ex.nbt
+    const v = n && n.value && n.value.map_uuid ? n.value.map_uuid.value : undefined
+    const id = Array.isArray(v) ? v[0] * 4294967296 + (v[1] >>> 0) : typeof v === 'bigint' ? Number(v) : v
+    return Number.isInteger(id) && id >= 0 && id <= 0x7fffffff ? id : undefined
+  } catch (_) {
+    return undefined
+  }
+}
+// Merkt sich, welche Karten gerade im Inventar bzw. in einem Fenster liegen (für den Paketfilter)
+function noteMapItems (client, name, data) {
+  if (!client || !data || typeof data !== 'object') return
+  if (name !== 'inventory_content' && name !== 'inventory_slot' && name !== 'container_close') return
+  const slots = client.__afkMapSlots || (client.__afkMapSlots = new Map())
+  const w = String(data.window_id)
+  if (name === 'inventory_content' || name === 'container_close') {
+    for (const k of [...slots.keys()]) if (k.startsWith(w + ':')) slots.delete(k)
+    if (name === 'inventory_content') {
+      (Array.isArray(data.input) ? data.input : []).forEach((it, i) => {
+        const id = mapIdOfRaw(it)
+        if (id !== undefined) slots.set(`${w}:${i}`, id)
+      })
+    }
+  } else {
+    const k = `${w}:${data.slot}`
+    const id = mapIdOfRaw(data.item)
+    if (id !== undefined) slots.set(k, id)
+    else slots.delete(k)
+  }
+  client.__afkWantedMaps = new Set(slots.values())
+}
 function readVarint (buf, i) {
   let v = 0
   let mul = 1
@@ -106,6 +145,7 @@ function installPacketFilter (client, { names, counters, quiet = false, onCount 
   const keep = version ? keepIds(version, names || DEFAULT_KEEP_PACKETS, { quiet }) : null
   if (!keep) return false
   const ownOnly = packetIdsOf(version, OWN_ONLY_PACKETS.filter((n) => (names || []).includes(n)))
+  const mapOnly = packetIdsOf(version, MAP_PACKETS.filter((n) => (names || []).includes(n)))
   let ownId = null // eigene Nummer aus start_game (vorher wird alles gelesen)
   if (ownOnly.size && typeof client.on === 'function') {
     client.on('start_game', (d) => {
@@ -125,6 +165,15 @@ function installPacketFilter (client, { names, counters, quiet = false, onCount 
       id |= (b & 0x7f) << shift
       shift += 7
     } while ((b & 0x80) && shift < 35)
+    if (mapOnly.has(id & 0x3ff)) {
+      const r = readVarint(packet, i)
+      const want = client.__afkWantedMaps
+      if (!r || !want || !want.has(zigzag(r.v))) {
+        counters.dropped++
+        if (onCount) onCount(false)
+        return undefined
+      }
+    }
     if (ownId !== null && ownOnly.has(id & 0x3ff)) {
       const r = readVarint(packet, i)
       if (r && r.v !== ownId) {
@@ -173,6 +222,25 @@ function slimEvent (name, data, ctx = {}) {
   if (name === 'change_dimension') {
     return { dimension: data.dimension }
   }
+  if (name === 'clientbound_map_item_data') {
+    if (data.rgba) return data // schon im Thread umgewandelt
+    const w = Number(data.width)
+    const h = Number(data.height)
+    const x = Number(data.x_offset) || 0
+    const y = Number(data.y_offset) || 0
+    const px = data.pixels
+    // nur Markierungen (Spieler-Pfeile u.ä.): das Bild bleibt gleich
+    if (!Array.isArray(px) || !(w > 0 && h > 0) || w > 128 || h > 128 || x < 0 || y < 0 || x + w > 128 || y + h > 128 || px.length < w * h) return null
+    const rgba = new Uint8Array(w * h * 4)
+    for (let k = 0; k < w * h; k++) {
+      const c = px[k] >>> 0 // Geyser: ABGR
+      rgba[k * 4] = c & 0xff
+      rgba[k * 4 + 1] = (c >>> 8) & 0xff
+      rgba[k * 4 + 2] = (c >>> 16) & 0xff
+      rgba[k * 4 + 3] = (c >>> 24) & 0xff
+    }
+    return { map_id: Number(data.map_id), x, y, width: w, height: h, rgba }
+  }
   if (name === 'update_attributes') {
     if (ctx.ownId === undefined || String(data.runtime_entity_id) !== ctx.ownId) return null
     const attributes = (Array.isArray(data.attributes) ? data.attributes : [])
@@ -190,4 +258,4 @@ function slimEvent (name, data, ctx = {}) {
   return data
 }
 
-module.exports = { enableFastInflate, keepPacketNames, keepIds, installPacketFilter, slimEvent, DEFAULT_KEEP_PACKETS, REQUIRED_PACKETS }
+module.exports = { enableFastInflate, keepPacketNames, keepIds, installPacketFilter, slimEvent, noteMapItems, mapIdOfRaw, DEFAULT_KEEP_PACKETS, REQUIRED_PACKETS }

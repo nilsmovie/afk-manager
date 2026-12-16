@@ -265,14 +265,19 @@ Gut zu wissen:
    Inventar des Accounts liegen - steht eine Karte nur in einer Kiste oder
    einem Menü, steht dort "Das Bild dieser Karte kennt der Manager noch
    nicht", bis sie einmal im Inventar war. Nach einem Neustart des Managers
-   kommen die Bilder beim Einloggen neu.
+   kommen die Bilder beim Einloggen neu. Bei Bedrock-Accounts genauso (Geyser
+   schickt die Bilder mit); Java- und Bedrock-Accounts auf demselben Server
+   teilen sich die Bilder.
  - Spielerköpfe zeigen das echte Gesicht (mit Hut-Ebene) statt des
    Standard-Kopfs - im Inventar, in Kisten und in Menüs von Plugins. Den
    Skin holt der Manager von Mojang (textures.minecraft.net; steht im Kopf
    nur ein Spielername, schlägt er ihn bei Mojang nach) und speichert ihn im
    Ordner item-icons/koepfe zwischen. Klappt das nicht (kein Internet,
    Spieler gibt es nicht), bleibt das normale Kopf-Bild. Abschalten:
-   MC_HEADS=0 in der .env.
+   MC_HEADS=0 in der .env. Bei Bedrock-Accounts schickt Geyser keinen Skin,
+   nur bei Köpfen ohne eigenen Namen den Namen des Spielers - diese zeigen
+   das echte Gesicht. Köpfe mit eigenem Namen (z.B. in Menüs von Plugins)
+   bleiben bei Bedrock das normale Kopf-Bild.
  - Rechtsklick auf einen Stapel nimmt wie im Spiel die Hälfte an die Maus
    (am Handy: Item antippen, "Hälfte nehmen"). Danach legt ein Linksklick
    alles ab, ein Rechtsklick eins. "Zurücklegen" legt es wieder ins Inventar.

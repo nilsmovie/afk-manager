@@ -1,5 +1,19 @@
 # Änderungen
 
+## Bedrock: Kartenbilder und echte Spielerköpfe (Dezember 2026)
+
+- Karten: Geyser schreibt die Nummer der Java-Karte als NBT `map_uuid` ins Bedrock-Item und schickt
+  die Bildpunkte per `clientbound_map_item_data` (Farben schon als ABGR). Der Bedrock-Thread wandelt sie
+  in RGBA um, `karten.js` speichert jetzt alle Bilder als RGBA (`applyRgba` für Bedrock, `apply` für
+  Java wie bisher) - Java- und Bedrock-Accounts auf demselben Server teilen sich die Bilder.
+- Der Paketfilter liest bei `clientbound_map_item_data` nur die Kartennummer und verwirft Karten, die
+  nicht im Inventar bzw. in einem offenen Fenster des Accounts liegen (z.B. Kartenbilder in Rahmen am
+  Spawn) - ungelesen. Welche gerade dort liegen, merkt sich `bedrockTuning.noteMapItems`.
+- Spielerköpfe: Geyser schickt keinen Skin. Bei Köpfen ohne eigenen Namen setzt Geyser "<Name>'s Head"
+  (der Account meldet sich auf Englisch an) - daraus wird der echte Kopf über den Namen (wie bei Java).
+  Kursive Namen (eigener Name) und Menü-Köpfe bleiben das normale Kopf-Bild.
+- Neues Szenario 61 (17 ok).
+
 ## Fix: Bedrock-Account wurde beim Essen gekickt (Dezember 2026)
 
 - Die "Berichtigung" von `inventory_transaction` (Ja/Nein-Byte vor `legacy_transactions` entfernen) war
