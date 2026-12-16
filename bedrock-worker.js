@@ -74,6 +74,7 @@ if (client) {
   if (cfg.keepPackets) {
     tuning.installPacketFilter(client, { names: cfg.keepPackets, counters, quiet: true })
   }
+  tuning.fixOutgoingPackets(client)
 
   if (cfg.attach) {
     nnhttp.attach(client, {

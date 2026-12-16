@@ -71,11 +71,48 @@ function keepIds (version, names, { quiet = false } = {}) {
 // Haengt den Filter vor das Lesen der Pakete. Jedes Paket beginnt mit einer varint-Kopfzeile,
 // deren untere 10 Bit die Paket-ID sind - mehr muss fuer die Entscheidung nicht gelesen werden.
 // counters: { read, dropped } wird hochgezaehlt; onCount(read?) optional fuer Summen.
+// Pakete, die Geyser für jeden Spieler in der Nähe schickt, die aber nur für den eigenen Spieler
+// gebraucht werden: die Spieler-Nummer steht gleich hinter dem Kopf (varint) - fremde werden
+// verworfen, ohne sie zu lesen (move_player kommt bei vielen Spielern sehr oft).
+const OWN_ONLY_PACKETS = ['move_player']
+function readVarint (buf, i) {
+  let v = 0
+  let mul = 1
+  let b
+  do {
+    b = buf[i++]
+    if (b === undefined) return null
+    v += (b & 0x7f) * mul
+    mul *= 128
+  } while ((b & 0x80) && mul < 2 ** 49)
+  return { v, i }
+}
+function packetIdsOf (version, names) {
+  try {
+    const bpDir = path.dirname(require.resolve('bedrock-protocol'))
+    const mcData = require(require.resolve('minecraft-data', { paths: [bpDir] }))('bedrock_' + version)
+    const header = mcData.protocol.types.mcpe_packet[1].find((f) => f.name === 'name')
+    const ids = new Set()
+    for (const [id, name] of Object.entries(header.type[1].mappings)) if (names.includes(name)) ids.add(Number(id))
+    return ids
+  } catch (_) {
+    return new Set()
+  }
+}
+
 function installPacketFilter (client, { names, counters, quiet = false, onCount } = {}) {
   if (!client || typeof client.readPacket !== 'function') return false
   const version = client.options && client.options.version
   const keep = version ? keepIds(version, names || DEFAULT_KEEP_PACKETS, { quiet }) : null
   if (!keep) return false
+  const ownOnly = packetIdsOf(version, OWN_ONLY_PACKETS.filter((n) => (names || []).includes(n)))
+  let ownId = null // eigene Nummer aus start_game (vorher wird alles gelesen)
+  if (ownOnly.size && typeof client.on === 'function') {
+    client.on('start_game', (d) => {
+      const n = d && d.runtime_entity_id !== undefined && d.runtime_entity_id !== null ? Number(d.runtime_entity_id) : NaN
+      ownId = Number.isFinite(n) ? n : null
+    })
+  }
   const readPacket = client.readPacket.bind(client)
   client.readPacket = (packet) => {
     let id = 0
@@ -88,6 +125,14 @@ function installPacketFilter (client, { names, counters, quiet = false, onCount 
       id |= (b & 0x7f) << shift
       shift += 7
     } while ((b & 0x80) && shift < 35)
+    if (ownId !== null && ownOnly.has(id & 0x3ff)) {
+      const r = readVarint(packet, i)
+      if (r && r.v !== ownId) {
+        counters.dropped++
+        if (onCount) onCount(false)
+        return undefined
+      }
+    }
     if (keep.has(id & 0x3ff)) {
       counters.read++
       if (onCount) onCount(true)
@@ -100,6 +145,36 @@ function installPacketFilter (client, { names, counters, quiet = false, onCount 
   return true
 }
 
+// inventory_transaction: minecraft-data beschreibt "legacy_transactions" als optional mit einem
+// Ja/Nein-Byte davor. Im echten Protokoll gibt es das Byte nicht - die Liste steht nur da, wenn
+// legacy_request_id nicht 0 ist. Mit dem Byte würde Geyser den Rest des Pakets falsch lesen.
+// Darum wird dieses eine Paket nach dem Kodieren berichtigt und roh gesendet.
+function fixTransactionBuffer (buf) {
+  const h = readVarint(buf, 0)
+  if (!h) return buf
+  const l = readVarint(buf, h.i)
+  if (!l || l.i >= buf.length) return buf
+  const legacyId = (l.v % 2 === 0 ? l.v / 2 : -(l.v + 1) / 2)
+  const flag = buf[l.i]
+  if (legacyId === 0) return flag === 0 ? Buffer.concat([buf.subarray(0, l.i), buf.subarray(l.i + 1)]) : buf
+  // nicht 0: das Byte "Liste da" (1) fällt weg; "keine Liste" (0) bleibt als leere Liste stehen
+  return flag === 1 ? Buffer.concat([buf.subarray(0, l.i), buf.subarray(l.i + 1)]) : buf
+}
+const FIX_OUTGOING = new Set(['inventory_transaction'])
+function fixOutgoingPackets (client) {
+  if (!client || client.__afkFixedOut || typeof client.queue !== 'function' || typeof client.sendBuffer !== 'function') return false
+  client.__afkFixedOut = true
+  const queue = client.queue.bind(client)
+  const write = typeof client.write === 'function' ? client.write.bind(client) : null
+  const raw = (name, params, immediate) => {
+    const buf = fixTransactionBuffer(client.serializer.createPacketBuffer({ name, params }))
+    client.sendBuffer(buf, immediate)
+  }
+  client.queue = (name, params) => (FIX_OUTGOING.has(name) && client.serializer ? raw(name, params, false) : queue(name, params))
+  if (write) client.write = (name, params) => (FIX_OUTGOING.has(name) && client.serializer ? raw(name, params, true) : write(name, params))
+  return true
+}
+
 // Ereignisse, die der Thread an den Haupt-Thread weiterreicht (Inventar, Fenster, Formulare,
 // Leben/Hunger - siehe bedrock-inventar.js), werden hier verkleinert bzw. aussortiert:
 // - item_registry: nur Name und Nummer (das NBT jedes Items ist gross und wird nicht gebraucht)
@@ -107,6 +182,7 @@ function installPacketFilter (client, { names, counters, quiet = false, onCount 
 // - update_attributes: kommt auch bei jedem Mob, der Schaden nimmt - nur die eigenen Werte
 //   Leben und Hunger, alles andere faellt weg (null = nicht weiterreichen)
 // - block_entity_data: nur Bloecke mit eigenem Namen (Titel eines Menues), sonst null
+// - move_player: nur der eigene Spieler (Position), change_dimension: nur die Dimension
 // Mehrfach anwendbar: schon verkleinerte Daten kommen unveraendert wieder heraus.
 const KEEP_ATTRIBUTES = new Set(['minecraft:health', 'minecraft:player.hunger'])
 function slimEvent (name, data, ctx = {}) {
@@ -117,7 +193,15 @@ function slimEvent (name, data, ctx = {}) {
   if (name === 'start_game') {
     if (data.runtime_entity_id === undefined || data.runtime_entity_id === null) return null
     ctx.ownId = String(data.runtime_entity_id)
-    return { runtime_entity_id: ctx.ownId }
+    return { runtime_entity_id: ctx.ownId, ...(typeof data.dimension === 'string' ? { dimension: data.dimension } : {}) }
+  }
+  if (name === 'move_player') {
+    if (ctx.ownId === undefined || String(data.runtime_id) !== ctx.ownId || !data.position) return null
+    const { x, y, z } = data.position
+    return { runtime_id: ctx.ownId, position: { x: Number(x), y: Number(y), z: Number(z) }, yaw: Number(data.yaw), mode: data.mode }
+  }
+  if (name === 'change_dimension') {
+    return { dimension: data.dimension }
   }
   if (name === 'update_attributes') {
     if (ctx.ownId === undefined || String(data.runtime_entity_id) !== ctx.ownId) return null
@@ -136,4 +220,4 @@ function slimEvent (name, data, ctx = {}) {
   return data
 }
 
-module.exports = { enableFastInflate, keepPacketNames, keepIds, installPacketFilter, slimEvent, DEFAULT_KEEP_PACKETS, REQUIRED_PACKETS }
+module.exports = { enableFastInflate, keepPacketNames, keepIds, installPacketFilter, fixOutgoingPackets, fixTransactionBuffer, slimEvent, DEFAULT_KEEP_PACKETS, REQUIRED_PACKETS }

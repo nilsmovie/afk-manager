@@ -4368,6 +4368,7 @@ function connectBedrockClient(username, acc, route) {
       });
     } else {
       client = bedrockProtocol.createClient({ ...clientOptions, onMsaCode });
+      bedrockTuning.fixOutgoingPackets(client);
       if (useNethernet) nnhttp.attach(client, { ...attachOptions, onStep });
     }
   } catch (e) {
@@ -5430,7 +5431,7 @@ function javaBotFor(req, res) {
   const key = req.params.username;
   if (isBedrockAccount(connUser(key))) {
     res.status(400).json({ error: MC_BEDROCK_INVENTORY
-      ? 'Bei Bedrock-Accounts kann das Dashboard das Inventar nur anzeigen'
+      ? 'Bei Bedrock-Accounts geht das im Dashboard nicht'
       : 'Bei Bedrock-Accounts gibt es keine Inventar-Ansicht (MC_BEDROCK_INVENTORY=0)' });
     return null;
   }
@@ -5612,8 +5613,16 @@ app.post('/api/inventory/:username/dialog-close', requireAccountAccess, (req, re
   }
 });
 
+// Java- oder Bedrock-Account fürs eigene Inventar (Bedrock: der Stellvertreter aus bedrock-inventar.js
+// unter .__afkView - nur für Verschieben, Droppen, Klicks, Zurücklegen, In die Hand, Essen)
+function inventoryTargetFor(req, res) {
+  if (!isBedrockKey(req.params.username)) return javaBotFor(req, res);
+  const view = bedrockViewFor(req, res);
+  return view ? { __afkView: view } : null;
+}
+
 app.post('/api/inventory/:username/move', requireAccountAccess, async (req, res) => {
-  const bot = javaBotFor(req, res);
+  const bot = inventoryTargetFor(req, res);
   if (!bot) return;
   const from = slotNum((req.body || {}).from);
   const to = slotNum((req.body || {}).to);
@@ -5621,19 +5630,20 @@ app.post('/api/inventory/:username/move', requireAccountAccess, async (req, res)
     return res.status(400).json({ error: 'Ungültiger Platz' });
   }
   try {
-    res.json(await ingame.moveItem(bot, from, to));
+    res.json(bot.__afkView ? await bot.__afkView.ownMove(from, to) : await ingame.moveItem(bot, from, to));
   } catch (e) {
     res.status(400).json({ error: e.message });
   }
 });
 
 app.post('/api/inventory/:username/drop', requireAccountAccess, async (req, res) => {
-  const bot = javaBotFor(req, res);
+  const bot = inventoryTargetFor(req, res);
   if (!bot) return;
   const slot = slotNum((req.body || {}).slot);
   if (!ingame.validSlot(slot)) return res.status(400).json({ error: 'Ungültiger Platz' });
   try {
-    const r = await ingame.dropItem(bot, slot, !!(req.body || {}).all);
+    const all = !!(req.body || {}).all;
+    const r = bot.__afkView ? await bot.__afkView.ownDrop(slot, all) : await ingame.dropItem(bot, slot, all);
     auditWeb(req, 'Item gedroppt', req.params.username, `${r.count}× ${r.item.label}${r.item.custom ? ` „${r.item.custom}“` : ''}`);
     res.json({ ok: true });
   } catch (e) {
@@ -5643,7 +5653,7 @@ app.post('/api/inventory/:username/drop', requireAccountAccess, async (req, res)
 
 // Klick im eigenen Inventar (Rechtsklick = halber Stapel an die Maus, Klick legt ihn wieder ab)
 app.post('/api/inventory/:username/click', requireAccountAccess, async (req, res) => {
-  const bot = javaBotFor(req, res);
+  const bot = inventoryTargetFor(req, res);
   if (!bot) return;
   const b = req.body || {};
   const slot = (typeof b.slot === 'number' || typeof b.slot === 'string') && /^-?\d{1,3}$/.test(String(b.slot)) ? Number(b.slot) : NaN;
@@ -5652,7 +5662,7 @@ app.post('/api/inventory/:username/click', requireAccountAccess, async (req, res
     return res.status(400).json({ error: 'Ungültiger Klick' });
   }
   try {
-    const r = await ingame.inventoryClick(bot, slot, button);
+    const r = bot.__afkView ? await bot.__afkView.ownClick(slot, button) : await ingame.inventoryClick(bot, slot, button);
     const what = slot === -999 ? 'außerhalb (wegwerfen)'
       : r.item ? `${r.item.count}× ${(r.item.custom || r.item.label).slice(0, 60)}` : 'leeren Platz';
     auditWeb(req, 'Klick im Inventar', req.params.username, `${button === 1 ? 'Rechtsklick' : 'Linksklick'} auf ${what}`);
@@ -5664,22 +5674,22 @@ app.post('/api/inventory/:username/click', requireAccountAccess, async (req, res
 
 // Item an der Maus zurück ins Inventar legen
 app.post('/api/inventory/:username/cursor-back', requireAccountAccess, async (req, res) => {
-  const bot = javaBotFor(req, res);
+  const bot = inventoryTargetFor(req, res);
   if (!bot) return;
   try {
-    res.json(await ingame.cursorBack(bot));
+    res.json(bot.__afkView ? await bot.__afkView.ownCursorBack() : await ingame.cursorBack(bot));
   } catch (e) {
     res.status(400).json({ error: e.message });
   }
 });
 
 app.post('/api/inventory/:username/hold', requireAccountAccess, (req, res) => {
-  const bot = javaBotFor(req, res);
+  const bot = inventoryTargetFor(req, res);
   if (!bot) return;
   const slot = slotNum((req.body || {}).slot);
   if (!Number.isInteger(slot) || slot < 36 || slot > 44) return res.status(400).json({ error: 'Nur Plätze der Schnellleiste' });
   try {
-    res.json(ingame.holdHotbar(bot, slot));
+    res.json(bot.__afkView ? bot.__afkView.hold(slot) : ingame.holdHotbar(bot, slot));
   } catch (e) {
     res.status(400).json({ error: e.message });
   }
@@ -5748,12 +5758,12 @@ app.post('/api/inventory/:username/window-close', requireAccountAccess, (req, re
 });
 
 app.post('/api/inventory/:username/eat', requireAccountAccess, async (req, res) => {
-  const bot = javaBotFor(req, res);
+  const bot = inventoryTargetFor(req, res);
   if (!bot) return;
   const slot = slotNum((req.body || {}).slot);
   if (!ingame.validSlot(slot)) return res.status(400).json({ error: 'Ungültiger Platz' });
   try {
-    res.json(await ingame.eatItem(bot, slot));
+    res.json(bot.__afkView ? await bot.__afkView.eat(slot) : await ingame.eatItem(bot, slot));
   } catch (e) {
     res.status(400).json({ error: /Food is full/.test(e.message) ? 'Der Account ist satt – essen geht erst wieder mit Hunger' : e.message });
   }

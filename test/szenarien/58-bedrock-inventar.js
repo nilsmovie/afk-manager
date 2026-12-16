@@ -1,4 +1,4 @@
-// Bedrock-Accounts im Dashboard: Inventar (nur ansehen) und Formulare vom Server (Bedrock-Fassung
+// Bedrock-Accounts im Dashboard: Inventar (Anzeige; Bedienung in Szenario 60) und Formulare vom Server (Bedrock-Fassung
 // von Java-Dialogen und Plugin-Menüs) - Daten, Antworten an den Server, Rechte, Browser.
 const nbt = require('prismarine-nbt')
 // Gültiges 2x2-PNG (selbst erzeugt, kein Spielbild)
@@ -37,7 +37,7 @@ module.exports = {
     t.chk('Thread reicht von der Item-Liste nur Name und Nummer weiter', JSON.stringify(slim) === JSON.stringify({ itemstates: [{ name: 'minecraft:apple', runtime_id: 257 }] }), slim)
 
     let r = await t.api('GET', '/api/inventory/.eins')
-    t.chk('API: vor dem ersten Paket leer und "wartet"', r.status === 200 && r.data.bedrock === true && r.data.readOnly === true && r.data.waitingForServer === true && r.data.slots.length === 46 && r.data.slots.every((x) => x === null) && r.data.dialog === null, r.data)
+    t.chk('API: vor dem ersten Paket leer und "wartet"', r.status === 200 && r.data.bedrock === true && r.data.readOnly === false && r.data.noCraft === true && r.data.waitingForServer === true && r.data.slots.length === 46 && r.data.slots.every((x) => x === null) && r.data.dialog === null, r.data)
 
     // ---------- Inventar ----------
     c.emit('item_registry', { itemstates: REGISTRY })
@@ -83,9 +83,12 @@ module.exports = {
 
     c.emit('inventory_slot', { window_id: 'inventory', slot: 1, item: LUFT })
     c.emit('inventory_slot', { window_id: 'inventory', slot: 10, item: item(304, 5) })
-    c.emit('inventory_slot', { window_id: 'ui', slot: 0, item: item(304, 64) }) // anderes Fenster: ignorieren
+    c.emit('inventory_slot', { window_id: 'ui', slot: 0, item: item(304, 64) }) // Platz 0 im Fenster "ui" = Item an der Maus
+    c.emit('inventory_slot', { window_id: 'ui', slot: 5, item: item(304, 64) }) // anderer Platz dort: ignorieren
     r = await t.api('GET', '/api/inventory/.eins')
     t.chk('API: einzelne Plätze ändern sich', r.data.slots[37] === null && r.data.slots[10] && r.data.slots[10].count === 5 && r.data.slots[10].label === 'Diamant', [r.data.slots[37], r.data.slots[10]])
+    t.chk('API: Item an der Maus', r.data.cursor && r.data.cursor.count === 64 && r.data.cursor.label === 'Diamant', r.data.cursor)
+    c.emit('inventory_slot', { window_id: 'ui', slot: 0, item: LUFT })
 
     // Ohne Item-Liste vom Server: Nummern von Vanilla-Items aus den Protokolldaten (diamond_sword = 318 in 1.26.60)
     zwei.emit('inventory_content', { window_id: 'inventory', input: [item(318), LUFT], container: { container_id: 'hotbar_and_inventory' }, storage_item: LUFT })
@@ -93,10 +96,10 @@ module.exports = {
     t.chk('API: ohne Item-Liste trotzdem der richtige Name', r.data.slots && r.data.slots[36] && r.data.slots[36].name === 'diamond_sword' && r.data.slots[36].label === 'Diamantschwert', r.data.slots && r.data.slots[36])
 
     r = await t.api('POST', '/api/inventory/.eins/move', { from: 36, to: 10 })
-    t.chk('API: Verschieben bei Bedrock abgelehnt', r.status === 400 && /nur anzeigen/.test(r.data.error), r)
-    r = await t.api('POST', '/api/inventory/.eins/drop', { slot: 36, all: true })
-    t.chk('API: Droppen bei Bedrock abgelehnt', r.status === 400, r)
-    t.chk('...und nichts an den Server geschickt', !c.pakete.some((p) => /item_stack_request|inventory_transaction/.test(p[0])))
+    t.chk('API: Verschieben, bevor der Account im Spiel ist -> klare Meldung', r.status === 400 && /noch nicht im Spiel/.test(r.data.error), r)
+    r = await t.api('POST', '/api/inventory/.eins/craft', { item: 1, times: 1 })
+    t.chk('API: Craften bei Bedrock abgelehnt', r.status === 400 && /Bedrock/.test(r.data.error), r)
+    t.chk('...und keine Klicks an den Server geschickt', !c.pakete.some((p) => /item_stack_request|inventory_transaction/.test(p[0])))
     r = await t.api('GET', '/api/inventory/java1')
     t.chk('API: Java-Inventar unverändert', r.status === 200 && !r.data.bedrock && !r.data.readOnly, r.data && Object.keys(r.data))
 
@@ -200,23 +203,24 @@ module.exports = {
       const neu = () => p.evaluate(() => loadInventory(true))
       await p.waitForFunction(() => document.querySelectorAll('#invAccountSelect option').length >= 3, null, { timeout: 10000 * zr })
       const opts = await p.$$eval('#invAccountSelect option', (els) => els.map((e) => `${e.value}=${e.textContent}`))
-      const ctrl = await p.$$eval('#controlAccountSelect option', (els) => els.map((e) => e.value))
-      t.chk(`Browser ${ww}: Inventar-Auswahl mit Bedrock, Bewegung nur Java`, opts.includes('.eins=.eins (Bedrock)') && opts.includes('java1=java1') && ctrl.join() === 'java1', { opts, ctrl })
+      const ctrl = await p.$$eval('#controlAccountSelect option', (els) => els.map((e) => `${e.value}=${e.textContent}`))
+      t.chk(`Browser ${ww}: Inventar- und Bewegungs-Auswahl mit Bedrock`, opts.includes('.eins=.eins (Bedrock)') && opts.includes('java1=java1') && ctrl.includes('.eins=.eins (Bedrock)') && ctrl.includes('java1=java1'), { opts, ctrl })
       await p.selectOption('#invAccountSelect', '.eins')
       await neu()
-      const da = await p.waitForFunction(() => document.getElementById('invBody').classList.contains('readonly') && !document.getElementById('invBody').hidden && !!document.querySelector('#invBody .slot[data-slot="36"] img'), null, { timeout: 10000 * zr }).then(() => true, () => false)
-      t.chk(`Browser ${ww}: Bedrock-Inventar mit Bild, nur zum Ansehen`, da)
-      t.chk(`Browser ${ww}: Bewegung bleibt beim Java-Account`, (await p.$eval('#controlAccountSelect', (el) => el.value)) === 'java1')
-      t.chk(`Browser ${ww}: Hinweis "nur ansehen", kein Crafting`, /nur ansehen/.test(await p.textContent('#invRoNote')) && await p.$eval('.inv-craft', (el) => getComputedStyle(el).display === 'none') && await p.$eval('.inv-craftgrid', (el) => getComputedStyle(el).display === 'none'))
-      t.chk(`Browser ${ww}: Items lassen sich nicht ziehen`, await p.$eval('#invBody .slot[data-slot="36"]', (el) => el.getAttribute('draggable') === 'false'))
+      const da = await p.waitForFunction(() => document.getElementById('invBody').classList.contains('nocraft') && !document.getElementById('invBody').classList.contains('readonly') && !document.getElementById('invBody').hidden && !!document.querySelector('#invBody .slot[data-slot="36"] img'), null, { timeout: 10000 * zr }).then(() => true, () => false)
+      t.chk(`Browser ${ww}: Bedrock-Inventar mit Bild, bedienbar`, da)
+      t.chk(`Browser ${ww}: Bewegung folgt (nur Position, keine Steuerknöpfe)`, (await p.$eval('#controlAccountSelect', (el) => el.value)) === '.eins' && await p.evaluate(() => getComputedStyle(document.querySelector('#controlCard .control-grid')).display === 'none' && !document.getElementById('ctrlBedrockNote').hidden))
+      t.chk(`Browser ${ww}: Hinweis "nur Craften nicht", kein Crafting`, /nur Craften/.test(await p.textContent('#invRoNote')) && await p.$eval('.inv-craft', (el) => getComputedStyle(el).display === 'none') && await p.$eval('.inv-craftgrid', (el) => getComputedStyle(el).display === 'none'))
+      t.chk(`Browser ${ww}: Items lassen sich ziehen`, await p.$eval('#invBody .slot[data-slot="36"]', (el) => el.getAttribute('draggable') === 'true'))
       t.chk(`Browser ${ww}: Schnellleiste 5 als gehalten markiert`, await p.$eval('#invBody .slot[data-slot="40"]', (el) => el.classList.contains('held')))
       await tippe('#invBody .slot[data-slot="36"]')
       await p.waitForFunction(() => /Excalibur/.test(document.getElementById('invDetail').textContent), null, { timeout: 5000 * zr }).catch(() => {})
       const det = await p.textContent('#invDetail')
       const knoepfe = await p.$$eval('#invDetail button', (els) => els.map((e) => e.textContent.trim()))
       t.chk(`Browser ${ww}: Details mit Name, Verzauberung, Beschreibung`, /Excalibur/.test(det) && /Diamantschwert/.test(det) && /Schärfe V/.test(det) && /Sehr scharf/.test(det) && /Haltbarkeit 1461 \/ 1561/.test(det), det)
-      t.chk(`Browser ${ww}: nur "Abwählen", keine Aktionen`, knoepfe.join() === 'Abwählen', knoepfe)
+      t.chk(`Browser ${ww}: Knöpfe wie bei Java`, knoepfe.join() === 'In die Hand,1 droppen,Abwählen', knoepfe)
       t.chk(`Browser ${ww}: Antippen verschiebt nichts`, !c.pakete.some((x) => /item_stack_request|inventory_transaction/.test(x[0])))
+      await tippe('#invBody .slot[data-slot="36"]') // abwählen (sonst wäre der nächste Klick "verschieben")
       await tippe('#invBody .slot[data-slot="9"]')
       await p.waitForFunction(() => /Shulkerkiste/.test(document.getElementById('invDetail').textContent), null, { timeout: 5000 * zr }).catch(() => {})
       t.chk(`Browser ${ww}: Shulker-Inhalt im Detail`, (await p.$$('#invDetail .peek-grid .slot.mini')).length === 27 && /12× Diamant/.test(await p.textContent('#invDetail')))

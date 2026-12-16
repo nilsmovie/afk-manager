@@ -840,6 +840,7 @@ module.exports = {
   dropItem,
   holdHotbar,
   eatItem,
+  isConsumable,
   windowClick,
   windowClose,
   readEnchants,

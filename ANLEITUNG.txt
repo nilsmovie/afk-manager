@@ -219,9 +219,9 @@ Gut zu wissen:
    "Bewegung" (Laufen, Springen, Schleichen, Klicks, Absteigen) und "Inventar".
    Wählst du in einem der drei einen Account, ist er in den anderen auch
    gewählt (im Chat nur, wenn der Account auf dem gerade gezeigten Chat-Server
-   ist). Bedrock-Accounts ("Name (Bedrock)") wandern zwischen Chat und Inventar
-   mit - die Bewegung gibt es nur für Java und bleibt dann beim zuletzt
-   gewählten Java-Account.
+   ist). Das gilt auch für Bedrock-Accounts ("Name (Bedrock)"): Die Bewegung
+   zeigt dann nur die Position (Koordinaten und Dimension) - bewegen lassen
+   sich Bedrock-Accounts nicht, die Steuerknöpfe sind dann ausgeblendet.
  - Popups im Chat: Stellen, an denen im Spiel beim Draufzeigen ein Kästchen
    erscheint (z.B. Rang oder Clan am Namen, ein gezeigtes Item, ein Spieler),
    sind im Chat gepunktet unterstrichen. Mit der Maus draufzeigen bzw. am
@@ -298,9 +298,17 @@ Gut zu wissen:
  - Bedrock-Accounts im Inventar (beim Inventar "Name (Bedrock)" auswählen):
    Rüstung, Zweithand, Inventar und Schnellleiste mit Bildern, deutschen
    Namen, eigenen Namen in Farbe, Beschreibung, Verzauberungen, Haltbarkeit
-   und dem Inhalt von Shulkerkisten, dazu Leben und Hunger. Antippen bzw.
-   anklicken zeigt die Details. Im eigenen Inventar lassen sich die Items bei
-   Bedrock nur ansehen (kein Verschieben, Droppen, Craften oder Essen).
+   und dem Inhalt von Shulkerkisten, dazu Leben und Hunger. Bedienen wie bei
+   Java: anklicken bzw. antippen (Details und Knöpfe "In die Hand", "Essen",
+   "Hälfte nehmen", "1 droppen", "Alle droppen"), auf einen anderen Platz
+   klicken oder ziehen zum Verschieben (auch in Rüstung und Zweithand),
+   Rechtsklick nimmt die Hälfte an die Maus, "Zurücklegen" legt sie zurück.
+   Nur Craften geht bei Bedrock nicht. Dafür öffnet der Account sein Inventar
+   kurz wie ein Spieler und schließt es gleich wieder. Hängt ein Item an der
+   Maus, schließt er es nach spätestens 15 Sekunden - sonst würde Geyser
+   Menüs vom Server so lange zurückhalten; das Item legt der Server dann
+   zurück ins Inventar. Essen dauert wie im Spiel etwa 1,5 Sekunden.
+   Droppen und Klicks stehen im Protokoll.
    Menüs von Plugins (z.B. /shop) und Kisten: Geht im Spiel so ein Fenster
    auf, zeigt das Inventar-Widget es wie bei Java - oben der Inhalt mit
    Titel, darunter das eigene Inventar. Linksklick nimmt den Stapel bzw.
