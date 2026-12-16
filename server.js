@@ -5384,6 +5384,28 @@ app.post('/api/accounts/:username/rename', requireManageRights, (req, res) => {
   res.json({ ok: true });
 });
 
+// Reihenfolge der Accounts (Liste, Discord-Übersicht und Reconnect: oben zuerst). Das Dashboard
+// schickt die ganze neue Liste - sie muss genau die vorhandenen Accounts enthalten.
+app.post('/api/accounts/order', requireManageRights, (req, res) => {
+  const order = (req.body || {}).order;
+  if (!Array.isArray(order) || order.length > 1000 || !order.every((n) => typeof n === 'string')) {
+    return res.status(400).json({ error: 'Ungültige Reihenfolge' });
+  }
+  const byName = new Map(accounts.map((a) => [a.username, a]));
+  if (order.length !== accounts.length || new Set(order).size !== order.length || !order.every((n) => byName.has(n))) {
+    return res.status(409).json({ error: 'Die Account-Liste hat sich gerade geändert – bitte die Seite neu laden und nochmal versuchen.' });
+  }
+  const before = accounts.map((a) => a.username).join(', ');
+  const after = order.join(', ');
+  if (before === after) return res.json({ ok: true, order });
+  // an Ort und Stelle umsortieren (andere Teile, z.B. Erweiterungen, halten dieselbe Liste)
+  accounts.splice(0, accounts.length, ...order.map((n) => byName.get(n)));
+  saveAccounts();
+  broadcastAccountList();
+  auditWeb(req, 'Account-Reihenfolge geändert', null, after.slice(0, 500));
+  res.json({ ok: true, order });
+});
+
 app.delete('/api/accounts/:username', requireManageRights, (req, res) => {
   const { username } = req.params;
   const acc = accounts.find((a) => a.username === username);

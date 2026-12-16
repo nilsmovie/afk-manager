@@ -9,7 +9,7 @@ Gebaut für **clashsmp.de**, läuft aber mit jedem Minecraft-Server (Adresse in 
 
 - **Java- und Bedrock-Accounts** (Bedrock seit 26.60 über NetherNet, jeder Account in einem
   eigenen Thread), Anmeldung per Microsoft-Code direkt aus dem Dashboard oder Discord
-- **Verbindet von selbst neu** – einer nach dem anderen, mit Pausen bei Dauerfehlern, damit der
+- **Verbindet von selbst neu** – einer nach dem anderen (Reihenfolge im Dashboard änderbar), mit Pausen bei Dauerfehlern, damit der
   Server die eigene IP nicht sperrt
 - **Dashboard**: Accounts starten/stoppen, Live-Chat in Minecraft-Farben, Befehle senden,
   Bewegung (auch Boot fahren), Inventar (verschieben, droppen, craften; bei Bedrock zum

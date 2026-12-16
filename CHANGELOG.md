@@ -1,5 +1,16 @@
 # Änderungen
 
+## Reihenfolge der Accounts ändern (Dezember 2026)
+
+- Dashboard (Owner/Admin): "↕ Reihenfolge" in der Account-Karte schaltet in einen Sortiermodus mit
+  Platz-Nummer, "▲ Hoch" und "▼ Runter"; jeder Druck wird sofort gespeichert, "✓ Fertig" beendet ihn.
+- `POST /api/accounts/order` mit der ganzen neuen Liste (muss genau die vorhandenen Accounts enthalten,
+  sonst 409 "bitte neu laden"); `accounts` wird an Ort und Stelle umsortiert und gespeichert, Protokoll
+  "Account-Reihenfolge geändert".
+- Gilt für Liste, Discord-Übersicht und Reconnect-Warteschlange (die nimmt immer den obersten
+  wartenden aus `allConnKeys()`), auch sofort für schon wartende Accounts.
+- Neues Szenario 63 (33 ok).
+
 ## Benutzer mit Discord verknüpfen (Dezember 2026)
 
 - Bei Benutzern mit Rolle User lassen sich in der Verwaltung optional Discord-Nutzer-IDs und/oder

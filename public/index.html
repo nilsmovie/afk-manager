@@ -482,6 +482,17 @@
     border-bottom: 1px solid var(--border-row);
   }
   .account-row:last-child { border-bottom: none; }
+  /* Reihenfolge ändern: statt der Knöpfe Platz-Nummer und Hoch/Runter */
+  .account-buttons.sort-mode { justify-content: flex-start; }
+  .sort-pos { font-size: 12px; color: var(--text-sub); min-width: 22px; font-variant-numeric: tabular-nums; }
+  /* Hoch/Runter ist nichts Gefährliches: Akzentfarbe statt Rot beim Draufzeigen */
+  .account-buttons.sort-mode button.ghost:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    color: var(--accent-strong);
+  }
+  .account-buttons.sort-mode button.ghost:disabled:hover { background: transparent; border-color: var(--border-color); color: var(--text-sub); }
+  .acc-sort-hint { font-size: 12px; color: var(--text-sub); margin: -6px 0 10px; }
   /* Einheitliche Account-Karte - immer gleich aufgebaut, egal welcher Status/Typ:
      Zeile 1: Name + Abzeichen links, Status rechts
      Zeile 2: feste Button-Plaetze (nicht passende Buttons bleiben ausgegraut stehen)
@@ -1510,10 +1521,12 @@
       <div class="accounts-header">
         <h2 style="margin:0;">Accounts</h2>
         <div class="account-buttons">
+          <button class="small ghost" id="accSortBtn" onclick="toggleAccountSort()" title="Reihenfolge der Accounts ändern (gilt auch für den Reconnect: oben zuerst)" hidden>↕ Reihenfolge</button>
           <button class="small" onclick="startAllAccounts()">Alle starten</button>
           <button class="small stop" onclick="stopAllAccounts()">Alle stoppen</button>
         </div>
       </div>
+      <div class="acc-sort-hint" id="accSortHint" hidden>Oben steht, wer beim Reconnect zuerst verbunden wird. Mit ▲ / ▼ verschieben, dann „Fertig“.</div>
       <div id="accountList"></div>
     </div>
   </div>
@@ -2620,6 +2633,39 @@ async function removeAccount(username) {
   if (!confirmed) return;
   await fetch('/api/accounts/' + encodeURIComponent(username), { method: 'DELETE' });
 }
+// ---------- Reihenfolge der Accounts (Owner/Admin) ----------
+let accSortMode = false;
+let accOrder = []; // aktuelle Reihenfolge, wie zuletzt angezeigt
+let accSortBusy = false;
+function toggleAccountSort() {
+  accSortMode = !accSortMode;
+  document.getElementById('accSortBtn').textContent = accSortMode ? '✓ Fertig' : '↕ Reihenfolge';
+  document.getElementById('accSortHint').hidden = !accSortMode;
+  if (lastAccountsList) renderAccounts(lastAccountsList);
+}
+async function moveAccount(username, dir) {
+  if (accSortBusy) return;
+  const i = accOrder.indexOf(username);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= accOrder.length) return;
+  const order = accOrder.slice();
+  [order[i], order[j]] = [order[j], order[i]];
+  accSortBusy = true;
+  try {
+    const res = await fetch('/api/accounts/order', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ order }),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      showMessage(data.error || 'Reihenfolge konnte nicht geändert werden');
+    }
+  } finally {
+    accSortBusy = false;
+  }
+}
+
 async function makePrimary(username) {
   await fetch('/api/accounts/' + encodeURIComponent(username) + '/make-primary', { method: 'POST' });
 }
@@ -2763,6 +2809,16 @@ function renderAccounts(accounts) {
   const previousControlSelection = controlAccountSelect.value;
   controlAccountSelect.innerHTML = '';
   const invItems = []; // Inventar: Java- UND Bedrock-Accounts (Bedrock nur zum Ansehen)
+  const canSort = myRole === 'owner' || myRole === 'admin';
+  const sortBtn = document.getElementById('accSortBtn');
+  sortBtn.hidden = !canSort || accounts.length < 2;
+  if (sortBtn.hidden && accSortMode) {
+    accSortMode = false;
+    sortBtn.textContent = '↕ Reihenfolge';
+    document.getElementById('accSortHint').hidden = true;
+  }
+  const sorting = accSortMode && canSort;
+  accOrder = accounts.map((a) => a.username);
 
   accounts.forEach((acc, index) => {
     const row = document.createElement('div');
@@ -2882,7 +2938,13 @@ function renderAccounts(accounts) {
         ${(canManage && (acc.autoChat || []).length > 0) ? `<span class="primary-badge" style="background:color-mix(in srgb,var(--status-other-dot) 15%,transparent);color:var(--status-other-text);border-color:color-mix(in srgb,var(--status-other-dot) 35%,transparent)">⏱ ${acc.autoChat.length}</span>` : ''}
         <span class="status ${statusClass(acc.status)}" title="${statusText}"><span class="status-text">${statusText}</span></span>
       </div>
-      <div class="account-buttons">
+      ${sorting ? `<div class="account-buttons sort-mode">
+        <span class="sort-pos">${index + 1}.</span>
+        <div class="btn-group">
+          <button class="small ghost" onclick="moveAccount(${jsArg(acc.username)}, -1)" ${index === 0 ? 'disabled' : ''} title="Eins nach oben">▲ Hoch</button>
+          <button class="small ghost" onclick="moveAccount(${jsArg(acc.username)}, 1)" ${index === accounts.length - 1 ? 'disabled' : ''} title="Eins nach unten">▼ Runter</button>
+        </div>
+      </div>` : `<div class="account-buttons">
         <div class="btn-group">
           ${starBtn}
           <button class="small" onclick="startAccount(${jsArg(acc.username)})">Start</button>
@@ -2894,7 +2956,7 @@ function renderAccounts(accounts) {
           <button class="icon-btn ghost" onclick="toggleAutoChat(${jsArg(acc.username)})" title="Auto-Chat bearbeiten">⚙️</button>
           <button class="icon-btn ghost" onclick="removeAccount(${jsArg(acc.username)})" title="Entfernen">✕</button>
         </div>` : ''}
-      </div>
+      </div>`}
       <div class="uptime-row">
         ${tl.bar}
         <span class="uptime-text">${formatDuration(acc.uptimeMs)} heute</span>
