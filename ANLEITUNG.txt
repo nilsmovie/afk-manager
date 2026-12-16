@@ -209,9 +209,23 @@ Gut zu wissen:
      und neu gestartet ("nach 3 Minuten immer noch kein Login"). Solange ein
      Login-Code offen ist, zählt die Zeit nicht. Ändern:
      MC_JAVA_CONNECT_TIMEOUT_MIN=3 in der .env.
-   * Wartet ein gescheiterter Account seine 60 Sekunden ab, während schon der
-     nächste verbindet, drängelt er sich nicht mehr dazwischen ("erneuter
-     Versuch wartet in der Warteschlange"), sondern kommt danach dran.
+   * Die Warteschlange lässt wirklich immer nur EINEN Account verbinden: Der
+     nächste kommt erst dran, wenn der Login 10 Sekunden gehalten hat. Fliegt
+     ein Account kurz nach dem Login gleich wieder raus (z.B. "Derzeit werden
+     Wartungsarbeiten durchgeführt" während eines Server-Neustarts), zählt das
+     als gescheitert. Scheitert ein Versuch, warten ALLE 60 Sekunden ("erneuter
+     Versuch in 60s (die anderen warten so lange)") - danach geht es wieder von
+     oben nach unten in der Liste weiter. Zwischen zwei Versuchen liegen immer
+     mindestens 5 Sekunden (MC_CONNECT_MIN_GAP_S), sonst meldet Paper
+     "Connection throttled! Please wait before reconnecting.".
+   * Scheitert derselbe Account 10-mal hintereinander, lässt er den anderen
+     wartenden Accounts den Vortritt und kommt danach wieder dran
+     (MC_QUEUE_HOLD_MAX_FAILS=10). So hält ein kaputter Account nicht alle auf.
+   * Bedrock-Accounts warten nach einem Fehlschlag außerhalb der Warteschlange
+     (Probleme mit Geyser halten die Java-Accounts nicht auf).
+ - Kick-Meldungen in Discord kommen pro Ausfall nur einmal: Nach einer Meldung
+   kommt für denselben Account erst wieder eine, wenn er 2 Minuten am Stück
+   online war (MC_KICK_REARM_S=120) oder jemand selbst auf Start drückt.
  - Beim Programmstart werden alle Accounts automatisch gestartet - außer denen,
    die vorher gestoppt waren (Stop im Dashboard, !stop, "Alle stoppen",
    "anderswo eingeloggt" oder neu angelegt und noch nie gestartet). Die bleiben

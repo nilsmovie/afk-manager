@@ -1,5 +1,23 @@
 # Änderungen
 
+## Strikte Warteschlange, Kick-Meldung nur einmal pro Ausfall (Dezember 2026)
+
+- Ein gescheiterter Account behält seinen Platz in der Warteschlange, während er seine 60 s wartet –
+  vorher durfte in der Zeit schon der nächste anklopfen, nach einem Server-Neustart verbanden sich so
+  mehrere kurz hintereinander ("Connection throttled! Please wait before reconnecting.").
+  Nach der Wartezeit entscheidet wieder die Reihenfolge der Liste.
+- Ein Login zählt erst als geklappt, wenn er 10 s hält (`holdUntilSettled`, Java und Bedrock). Fliegt
+  der Account vorher raus (z.B. "Wartungsarbeiten"), ist das ein Fehlschlag statt "war online".
+- Mindestabstand zwischen zwei Verbindungsversuchen: `MC_CONNECT_MIN_GAP_S` (Standard 5).
+- Nach `MC_QUEUE_HOLD_MAX_FAILS` (Standard 10) Fehlschlägen hintereinander lässt ein Account den anderen
+  wartenden den Vortritt ("Warteschlange... (lässt den anderen den Vortritt)"); Start drücken setzt das zurück.
+  Drückt jemand Start, während der Account seine 60 s wartet, versucht er es gleich.
+- Kick-Meldungen: Nach einer Meldung (einzeln oder in der Sammelmeldung) kommt für denselben Account
+  erst wieder eine, wenn er `MC_KICK_REARM_S` (Standard 120 s) am Stück online war – vorher reichte der
+  Login, und es gab für denselben Ausfall eine zweite Meldung. Die alte 5-Minuten-Sperre fällt weg;
+  Start drücken hebt die Sperre auf. Übersprungene Meldungen stehen in der Konsole.
+- Szenario 02 wartet vor dem Massen-Kick, bis die Warteschlange fertig ist; neues Szenario 64 (27 ok).
+
 ## Reihenfolge der Accounts ändern (Dezember 2026)
 
 - Dashboard (Owner/Admin): "↕ Reihenfolge" in der Account-Karte schaltet in einen Sortiermodus mit
