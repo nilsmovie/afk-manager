@@ -2,9 +2,10 @@
 
 ## Gleiche Account-Auswahl in Chat, Bewegung und Inventar (Dezember 2026)
 
-- Wer im Chat, bei der Bewegung oder beim Inventar einen Java-Account wählt, hat ihn auch in den
-  anderen beiden gewählt (bisher nur Bewegung und Inventar). Der Chat folgt nur, wenn der Account
-  bzw. die Verbindung auf dem gerade gezeigten Chat-Server ist; Bedrock-Accounts bleiben in ihrem Feld.
+- Wer im Chat, bei der Bewegung oder beim Inventar einen Account wählt, hat ihn auch in den anderen
+  gewählt (bisher nur Bewegung und Inventar). Der Chat folgt nur, wenn der Account bzw. die
+  Verbindung auf dem gerade gezeigten Chat-Server ist. Bedrock-Accounts wandern zwischen Chat und
+  Inventar mit; die Bewegung bleibt dann beim zuletzt gewählten Java-Account.
 - Szenario 19 prüft die Kopplung (auch mit Verbindungen auf weiteren Servern).
 
 ## Bedrock: Truhen-Menüs, Leben und Hunger (Dezember 2026)

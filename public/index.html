@@ -1531,7 +1531,7 @@
         <button type="button" class="chat-new-btn" id="chatNewBtn" hidden>↓ Neue Nachrichten</button>
       </div>
       <div class="send-row">
-        <select id="chatAccountSelect" title="Als welcher Account senden? (Java-Accounts gelten auch für Bewegung und Inventar)"></select>
+        <select id="chatAccountSelect" title="Als welcher Account senden? (gilt auch fürs Inventar und bei Java-Accounts für die Bewegung)"></select>
         <input id="chatInput" placeholder="Nachricht oder /befehl" />
         <button id="tabBtn" title="Vervollständigen (wie Tab)">⇥</button>
         <button id="sendChatBtn">Senden</button>
@@ -1622,7 +1622,7 @@
     <div class="card" id="invCard">
       <div class="inv-header">
         <h2 style="margin:0;">Inventar</h2>
-        <select id="invAccountSelect" class="inv-account-select" title="Welcher Account? (Java-Accounts gelten auch für Chat und Bewegung, Bedrock-Accounts gibt es nur hier zum Ansehen)"></select>
+        <select id="invAccountSelect" class="inv-account-select" title="Welcher Account? (gilt auch für den Chat und bei Java-Accounts für die Bewegung; Bedrock-Accounts nur zum Ansehen)"></select>
       </div>
       <div class="inv-status" id="invStatus">Account auswählen.</div>
       <div class="inv-body" id="invBody" hidden>
@@ -4488,10 +4488,11 @@ function accountChangedForInventory() {
   invBody.hidden = true;
   loadInventory(true);
 }
-// Chat, Bewegung und Inventar zeigen denselben Java-Account. Der Chat kann nur folgen, wenn der
-// Account auf dem gerade gezeigten Chat-Server ist; Bedrock-Accounts bleiben in ihrem Feld.
+// Chat, Bewegung und Inventar zeigen denselben Account. Der Chat kann nur folgen, wenn der
+// Account auf dem gerade gezeigten Chat-Server ist. Bedrock-Accounts gibt es nur in Chat und
+// Inventar - die Bewegung bleibt dann beim zuletzt gewählten Java-Account.
 const chatFollows = (key) => {
-  if (isControlKey(key) && Array.from(chatAccountSelect.options).some((o) => o.value === key)) chatAccountSelect.value = key;
+  if (Array.from(chatAccountSelect.options).some((o) => o.value === key)) chatAccountSelect.value = key;
 };
 controlAccountSelect.addEventListener('change', () => {
   invAccountSelect.value = controlAccountSelect.value;
@@ -4505,8 +4506,7 @@ invAccountSelect.addEventListener('change', () => {
 });
 chatAccountSelect.addEventListener('change', () => {
   const key = chatAccountSelect.value;
-  if (!isControlKey(key)) return;
-  controlAccountSelect.value = key;
+  if (isControlKey(key)) controlAccountSelect.value = key;
   if (invAccountSelect.value !== key && invAccountItems.some(([v]) => v === key)) {
     invAccountSelect.value = key;
     accountChangedForInventory();
