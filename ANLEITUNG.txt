@@ -463,6 +463,29 @@ Oben rechts im Dashboard gibt es für Owner und Admins den Button "Verwaltung".
 So kannst du Freunden Zugriff auf einzelne Accounts geben, ohne dass sie alles
 sehen.
 
+Discord-Verknüpfung (nur Rolle User, optional): Beim Anlegen bzw. unter
+"Bearbeiten" kannst du eine Discord-Nutzer-ID und/oder eine Discord-Rollen-ID
+eintragen (mehrere mit Komma getrennt, höchstens 10). Wer im Discord diese ID
+bzw. eine dieser Rollen hat, darf im Bot-Kanal genau die Accounts dieses
+Benutzers bedienen - auch ohne eine Rolle aus DISCORD_ALLOWED_ROLE_IDS:
+   !start Name / !stop Name    eigene Accounts (auch Name@server, Name@alle)
+   !start all / !stop all      alle eigenen Accounts
+   !mc Name Text               über einen eigenen Account schreiben
+   !list                       Status-Übersicht nach unten holen
+   Start-Knopf                 bei "anderswo eingeloggt" (nur eigene Accounts)
+Alles andere (!add, !rename, !primary und alles aus Erweiterungen) bleibt bei
+den Rollen aus DISCORD_ALLOWED_ROLE_IDS. Sind mehrere Benutzer mit derselben
+Person/Rolle verknüpft, darf sie alle deren Accounts bedienen. Im Protokoll
+steht bei solchen Aktionen "als Dashboard-Nutzer „Name“". Wird ein Benutzer
+Admin, fällt die Verknüpfung weg (Admins bekommen ihre Discord-Rechte über
+DISCORD_ALLOWED_ROLE_IDS).
+   IDs findest du in Discord so: Einstellungen -> Erweitert -> Entwicklermodus
+   an. Dann Rechtsklick (am Handy: gedrückt halten) auf die Person ->
+   "Nutzer-ID kopieren", bzw. Servereinstellungen -> Rollen -> Rechtsklick auf
+   die Rolle -> "Rollen-ID kopieren".
+   Hinweis: Ist DISCORD_ALLOWED_ROLE_IDS leer, darf im Bot-Kanal ohnehin jeder
+   alles - die Verknüpfung schränkt nichts ein.
+
 Passwort beim Anlegen: Du kannst selbst eins eintippen oder auf "Erzeugen"
 drücken. Dann steht ein zufälliges Passwort (16 Zeichen, ohne leicht
 verwechselbare wie 0/O oder 1/l) sichtbar im Feld und ist schon in der
@@ -523,6 +546,8 @@ b) Bot (für Befehle und Buttons):
    DISCORD_ALLOWED_ROLE_IDS: Rollen-IDs mit Komma getrennt, die Befehle nutzen
    dürfen. Bleibt das leer, darf JEDER mit Zugriff auf den Kanal die Befehle
    benutzen. Halte den Kanal dann privat oder trage Rollen ein.
+   Einzelnen Leuten nur ihre Accounts geben: Discord-Verknüpfung bei einem
+   Benutzer mit Rolle User (Abschnitt 6).
 
    Befehle im Bot-Kanal:
       !mc Account Text          Text oder /Befehl über den Account senden

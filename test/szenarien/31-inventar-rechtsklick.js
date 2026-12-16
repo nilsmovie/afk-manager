@@ -108,7 +108,8 @@ module.exports = {
       await p.route(/fonts\.(googleapis|gstatic)\.com/, (rt) => rt.abort())
       await p.goto(`http://127.0.0.1:${process.env.PORT}/`)
       const ww = `(${breite}px)`
-      await p.waitForSelector('#invNormal .slot[data-slot="10"] .cnt', { timeout: 8000 })
+      // Playwright-Zeiten laufen im Zeitraffer mit - unter Last (komplette Suite) reichen 8 s sonst nicht
+      await p.waitForSelector('#invNormal .slot[data-slot="10"] .cnt', { timeout: 8000 * Math.max(1, Number(process.env.TEST_ZEITRAFFER || 40)) })
       const sel = (n) => `#invNormal .slot[data-slot="${n}"]`
       const warte = async (fn) => { for (let i = 0; i < 30; i++) { if (await fn()) return true; await p.waitForTimeout(100) } return false }
       if (!touch) {
