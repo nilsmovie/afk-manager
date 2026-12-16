@@ -276,8 +276,12 @@ Gut zu wissen:
    Spieler gibt es nicht), bleibt das normale Kopf-Bild. Abschalten:
    MC_HEADS=0 in der .env. Bei Bedrock-Accounts schickt Geyser keinen Skin,
    nur bei Köpfen ohne eigenen Namen den Namen des Spielers - diese zeigen
-   das echte Gesicht. Köpfe mit eigenem Namen (z.B. in Menüs von Plugins)
-   bleiben bei Bedrock das normale Kopf-Bild.
+   das echte Gesicht. Hat der Server Skins bei Geyser eingetragen (eigene
+   Kopf-Items "player_skull_..."), zeigt das Dashboard auch dort das echte
+   Gesicht. Alle anderen Köpfe (z.B. mit eigenem Namen in Menüs von Plugins)
+   bleiben bei Bedrock das normale Kopf-Bild (Steve). Items, die der Server
+   über Geyser selbst mitbringt (kein Vanilla-Name), haben kein Bild - welche
+   das sind, steht einmal im Log ("[Bedrock] Item ohne Vanilla-Namen ...").
  - Rechtsklick auf einen Stapel nimmt wie im Spiel die Hälfte an die Maus
    (am Handy: Item antippen, "Hälfte nehmen"). Danach legt ein Linksklick
    alles ab, ein Rechtsklick eins. "Zurücklegen" legt es wieder ins Inventar.

@@ -65,12 +65,23 @@ function fallbackNames (version) {
 
 const ITEM_NAME_RE = /^[a-z0-9_.\-/]{1,64}$/
 // Bedrock-Name (+ Datenwert) -> Java-Name, damit Bild und deutscher Name passen
+// Altes Bedrock-Item "skull": die Art steht in der Zusatznummer (wie früher bei Java)
+const SKULLS = ['skeleton_skull', 'wither_skeleton_skull', 'zombie_head', 'player_head', 'creeper_head', 'dragon_head', 'piglin_head']
+// Köpfe, deren Skin beim Server in Geyser eingetragen ist: eigenes Item "geyser_custom:player_skull_<Hash>",
+// der Hash ist der Textur-Hash von Mojang (textures.minecraft.net/texture/<Hash>)
+const CUSTOM_SKULL_RE = /^player_skull_([0-9a-f]{20,80})$/
+function customSkullHash (bedrockName) {
+  const m = CUSTOM_SKULL_RE.exec(String(bedrockName || '').replace(/^[a-z0-9_.-]+:/, '').toLowerCase())
+  return m ? m[1] : null
+}
 function javaName (bedrockName, data) {
   const raw = String(bedrockName || '')
   const ns = raw.includes(':') ? raw.slice(0, raw.indexOf(':')) : 'minecraft'
   const name = raw.replace(/^[a-z0-9_.-]+:/, '')
+  if (customSkullHash(raw)) return 'player_head'
   if (ns !== 'minecraft') return ITEM_NAME_RE.test(name) ? name : 'unknown'
   const d = Number.isInteger(data) && data > 0 ? data : 0
+  if (name === 'skull') return SKULLS[d] || 'skeleton_skull'
   const mapped = NAMES[`${name}:${d}`] || NAMES[`${name}:0`]
   const out = mapped || name
   return ITEM_NAME_RE.test(out) ? out : 'unknown'
@@ -264,9 +275,13 @@ function itemInfo (raw, slot, names) {
     const id = tuning.mapIdOfRaw(raw)
     if (id !== undefined) info.map = { id }
   }
+  // Spielerkopf mit bei Geyser eingetragenem Skin: der Hash im Item-Namen ist der Textur-Hash
+  const skullHash = customSkullHash(bedrockName)
+  if (skullHash) info.head = { tex: skullHash }
   // Spielerkopf: Geyser schickt keinen Skin, nur bei Köpfen ohne eigenen Namen den Namen des Spielers
-  // ("<Name>'s Head" - der Account meldet sich auf Englisch an; ein eigener Name wäre kursiv)
-  if (name === 'player_head' && info.custom) {
+  // ("<Name>'s Head" - der Account meldet sich auf Englisch an; ein eigener Name wäre kursiv).
+  // Sonst bleibt es beim normalen Kopf-Bild (Steve).
+  if (name === 'player_head' && info.custom && !skullHash) {
     const m = /^([A-Za-z0-9_]{1,16})'s Head$/.exec(info.custom)
     const italic = Array.isArray(info.customSegs) && info.customSegs.some((sg) => sg.i)
     if (m && !italic) {
@@ -484,7 +499,19 @@ function track (client, opts = {}) {
   const ctx = {} // für slimEvent (eigene Nummer aus start_game)
 
   const names = () => state.names || fallbackNames(version())
+  // Items aus fremden Namensräumen (z.B. eigene Items des Servers über Geyser) einmal ins Log -
+  // so sieht man, warum ein Item ohne Bild erscheint
+  const unknownSeen = new Set()
+  const noteUnknown = (item) => {
+    if (!item || !item.network_id || unknownSeen.size >= 50) return
+    const nm = names()
+    const n = nm ? nm.get(item.network_id) : null
+    if (!n || /^minecraft:/.test(n) || !n.includes(':') || unknownSeen.has(n) || customSkullHash(n)) return
+    unknownSeen.add(n)
+    log(`Item ohne Vanilla-Namen vom Server: ${String(n).slice(0, 80)}`)
+  }
   const put = (windowId, slot, item) => {
+    noteUnknown(item)
     const w = winNum(windowId)
     if (w === 0) {
       if (slot >= 0 && slot < 36) state.inv[slot] = item
@@ -546,6 +573,7 @@ function track (client, opts = {}) {
     else if (Number.isInteger(w) && w >= 1 && w <= 100) {
       // Inhalt kam vor dem Öffnen: kurz merken
       state.early = { id: w, items: items.slice(0, MAX_WINDOW).map(real), at: Date.now() }
+      state.early.items.forEach(noteUnknown)
       return
     }
     items.slice(0, MAX_WINDOW).forEach((it, i) => put(p.window_id, i, real(it)))

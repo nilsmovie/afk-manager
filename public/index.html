@@ -3484,6 +3484,7 @@ const EQUIP_LABEL = { 5: 'Kopf', 6: 'Brust', 7: 'Beine', 8: 'Füße', 45: 'Zweit
 // Eigenes Symbol, wenn es kein echtes Bild gibt
 function itemSymbol(n) {
   const rules = [
+    [/^player_head$/, '👤'], [/skull$/, '💀'], [/^zombie_head$/, '🧟'], [/^creeper_head$/, '💥'], [/^dragon_head$/, '🐉'], [/^piglin_head$/, '🐷'],
     [/netherite_sword|_sword$/, '🗡️'], [/_pickaxe$/, '⛏️'], [/_axe$/, '🪓'], [/_shovel$|_hoe$/, '🔨'],
     [/^bow$|crossbow/, '🏹'], [/trident/, '🔱'], [/^shield$/, '🛡️'], [/_helmet$|turtle_helmet/, '🪖'],
     [/_chestplate$/, '👕'], [/_leggings$/, '👖'], [/_boots$/, '🥾'], [/elytra/, '🪽'], [/fishing_rod/, '🎣'],

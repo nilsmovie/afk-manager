@@ -1,5 +1,16 @@
 # Änderungen
 
+## Bedrock: Köpfe als Steve statt ▪️ (Dezember 2026)
+
+- Altes Bedrock-Item `skull` (Art in der Zusatznummer: 0 Skelett … 3 Spieler … 6 Piglin) wird zum
+  passenden Java-Kopf.
+- Köpfe mit bei Geyser eingetragenem Skin kommen als eigenes Item `geyser_custom:player_skull_<Hash>`;
+  der Hash ist der Textur-Hash von Mojang - daraus wird `player_head` mit dem echten Gesicht (`head.tex`).
+- Items aus fremden Namensräumen schreibt der Account einmal ins Log ("Item ohne Vanilla-Namen vom
+  Server: ..."), damit man sieht, warum ein Item ohne Bild erscheint.
+- Dashboard: Köpfe ohne Bild bekommen ein Kopf-Symbol (👤, 💀, 🧟, 💥, 🐉, 🐷) statt ▪️ - auch bei Java.
+- Szenario 61 erweitert (22 ok).
+
 ## npm: Bauskript von raknet-native freigegeben (Dezember 2026)
 
 - `package.json` bekommt `"allowScripts": { "raknet-native": true }`. npm 11 (bei Node 24 dabei) warnt sonst

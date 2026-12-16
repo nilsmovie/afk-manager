@@ -31,7 +31,9 @@ const item = (id, count = 1, stack = 0, tags = null) => ({
   extra: tags ? { has_nbt: true, nbt: { version: 1, nbt: nbt.comp(tags) }, can_place_on: [], can_destroy: [] } : { has_nbt: false, can_place_on: [], can_destroy: [] },
 })
 const name = (n) => ({ display: nbt.comp({ Name: nbt.string(n) }) })
-const REGISTRY = [['filled_map', 520], ['player_head', 521], ['diamond', 304]].map(([n, id]) => ({ name: `minecraft:${n}`, runtime_id: id }))
+const REGISTRY = [['filled_map', 520], ['player_head', 521], ['diamond', 304], ['skull', 522]].map(([n, id]) => ({ name: `minecraft:${n}`, runtime_id: id }))
+  // Geyser mit eingetragenen Skins: eigenes Item je Skin (Hash = Textur-Hash), dazu ein eigenes Item des Servers
+  .concat([{ name: `geyser_custom:player_skull_${HASH}`, runtime_id: 9001 }, { name: 'geyser_custom:zauberstab', runtime_id: 9002 }])
 // Geyser: ABGR (0xAABBGGRR)
 const ABGR = (r, g, b, a = 255) => ((a << 24) | (b << 16) | (g << 8) | r) | 0
 
@@ -69,6 +71,10 @@ module.exports = {
       inv[3] = item(521, 1, 14, name('§o§aProfil')) // Menü-Kopf eines Plugins
       inv[4] = item(521, 1, 15) // Kopf ohne alles
       inv[5] = item(520, 1, 16, { map_uuid: nbt.long([0, 77]) }) // Karte, deren Bild noch nicht da ist
+      inv[9] = { ...item(522, 1, 17), metadata: 3 } // altes Bedrock-Item "skull", Art 3 = Spielerkopf
+      inv[10] = { ...item(522, 1, 18), metadata: 1 } // Art 1 = Witherskelettschädel
+      inv[11] = item(9001, 1, 19, name('§6Geschenk')) // Kopf mit bei Geyser eingetragenem Skin
+      inv[12] = item(9002, 1, 20) // eigenes Item des Servers
       c.emit('inventory_content', { window_id: 'inventory', input: inv, container: { container_id: 'hotbar_and_inventory' }, storage_item: LUFT })
 
       // ---------- Karte ----------
@@ -104,6 +110,9 @@ module.exports = {
       t.chk('Kopf mit eigenem (kursivem) Namen -> bleibt wie er ist', s[38] && !s[38].head && s[38].custom === "Notch's Head", s[38])
       t.chk('Menü-Kopf eines Plugins -> bleibt wie er ist', s[39] && !s[39].head && s[39].custom === 'Profil', s[39])
       t.chk('Kopf ohne Namen -> normales Kopf-Bild', s[40] && !s[40].head && !s[40].custom, s[40])
+      t.chk('Altes Bedrock-Item "skull" -> Spielerkopf bzw. Witherskelettschädel', s[9] && s[9].name === 'player_head' && !s[9].head && s[10] && s[10].name === 'wither_skeleton_skull', [s[9], s[10]])
+      t.chk('Kopf mit eingetragenem Skin -> echter Kopf über den Textur-Hash, eigener Name bleibt', s[11] && s[11].name === 'player_head' && s[11].head && s[11].head.tex === HASH && s[11].custom === 'Geschenk', s[11])
+      t.chk('Eigenes Item des Servers: einmal im Log', s[12] && s[12].name === 'zauberstab' && t.logEnthaelt(/\[\.eins\] \[Bedrock\] Item ohne Vanilla-Namen vom Server: geyser_custom:zauberstab/), s[12])
 
       // ---------- Im Browser ----------
       let playwright
@@ -136,6 +145,10 @@ module.exports = {
         karte = await p.evaluate(() => { const img = document.querySelector('#invDetail img.map-img'); return !!(img && img.complete && img.naturalWidth === 128) })
       }
       t.chk('Dashboard: echter Kopf bei Platz 37, die anderen normal', kopf && (await p.$$('#invBody .slot[data-slot="38"] img.head-img, #invBody .slot[data-slot="39"] img.head-img, #invBody .slot[data-slot="40"] img.head-img')).length === 0)
+      t.chk('Dashboard: echter Kopf auch beim eingetragenen Skin (Platz 11)', (await p.$$('#invBody .slot[data-slot="11"] img.head-img')).length === 1)
+      // ohne Bilder-Ordner (Test): Symbol statt ▪️ für normale Köpfe
+      const sym = await p.$$eval('#invBody .slot[data-slot="40"] .sym, #invBody .slot[data-slot="9"] .sym, #invBody .slot[data-slot="10"] .sym', (els) => els.map((e) => e.textContent))
+      t.chk('Dashboard: normale Köpfe ohne Bild als Kopf-Symbol, nicht ▪️', sym.join() === '👤,💀,👤', sym) // Reihenfolge im Dashboard: Inventar (9, 10), dann Schnellleiste (40)
       const farbe = await p.evaluate(() => {
         const px = (sel, x, y, w) => { const img = document.querySelector(sel); const cv = document.createElement('canvas'); cv.width = w; cv.height = w; const g = cv.getContext('2d'); g.drawImage(img, 0, 0, w, w); return Array.from(g.getImageData(x, y, 1, 1).data) }
         return { kopf: px('#invBody .slot[data-slot="37"] img.head-img', 4, 4, 8), karteOben: px('#invDetail img.map-img', 10, 10, 128), karteUnten: px('#invDetail img.map-img', 120, 120, 128) }
