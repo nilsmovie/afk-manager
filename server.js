@@ -1586,10 +1586,20 @@ const recentTabListJoins = new Map();   // "<Server>|n:<name>" bzw. "<Server>|u:
 // gleichzeitig vom Server gekickt: es wird IMMER strikt einer nach dem anderen abgearbeitet,
 // in der Reihenfolge der Account-Liste (oben nach unten):
 //   1. Account 1 versucht sich zu verbinden.
-//      - Klappt es nicht -> nach 10s wird GENAU DERSELBE Account nochmal versucht (nicht der naechste).
-//      - Klappt es -> nach 10s ist der naechste Account in der Liste dran.
+//      - Klappt es nicht -> nach 60 s wird GENAU DERSELBE Account nochmal versucht (nicht der naechste).
+//        Er behaelt so lange seinen Platz: in der Zwischenzeit klopft KEIN anderer Account an.
+//      - Klappt es -> erst wenn er 10 s nach dem Login noch online ist, ist der naechste dran.
+//        Fliegt er vorher wieder raus (z.B. "Wartungsarbeiten" waehrend eines Neustarts), zaehlt das
+//        als Fehlschlag: nach 60 s nochmal derselbe.
+//   Zwischen zwei Verbindungsversuchen liegen immer mindestens CONNECT_MIN_GAP_MS (Paper drosselt
+//   standardmaessig Verbindungen derselben IP, die weniger als 4 s auseinander liegen: "Connection
+//   throttled! Please wait before reconnecting.").
+//   Sicherheitsventil: Scheitert derselbe Java-Account QUEUE_HOLD_MAX_FAILS-mal hintereinander, laesst
+//   er den anderen wartenden Accounts den Vortritt (sonst wuerde ein kaputter Account alle blockieren).
+//   Bedrock-Accounts warten nach einem Fehlschlag ausserhalb der Warteschlange (steigende Pausen, siehe
+//   bedrockRetryAfterFailure) - sie laufen ueber Geyser und sollen Java-Accounts nicht aufhalten.
 // Es ist also nie mehr als EIN Account gleichzeitig "am Verbinden", was die 429-Fehler
-// durch gleichzeitige Microsoft/Xbox-Logins verhindert.
+// durch gleichzeitige Microsoft/Xbox-Logins und die Drosselung durch den Server verhindert.
 //
 // Wichtig: Wer "als naechstes dran ist" wird IMMER frisch aus der echten Account-Liste (oben
 // nach unten) ermittelt, NICHT danach, in welcher Reihenfolge Accounts zufaellig (je nach
@@ -1601,6 +1611,20 @@ let sequentialWatchdogTimer = null;
 const SEQUENTIAL_STEP_DELAY_MS = 10 * 1000; // Pause nach einem ERFOLGREICHEN Login, bevor der naechste startet
 const SEQUENTIAL_RETRY_DELAY_MS = 60 * 1000; // Pause nach einem FEHLGESCHLAGENEN Versuch, bevor derselbe Account nochmal versucht wird
 const SEQUENTIAL_WATCHDOG_MS = 45 * 1000; // Sicherheitsnetz, falls mal weder login noch end kommt (haengender Login-Versuch)
+const CONNECT_MIN_GAP_MS = Math.max(0, parseFloat(process.env.MC_CONNECT_MIN_GAP_S || '5') || 0) * 1000; // Mindestabstand zwischen zwei Verbindungsversuchen
+const QUEUE_HOLD_MAX_FAILS = Math.max(1, parseInt(process.env.MC_QUEUE_HOLD_MAX_FAILS || '10', 10) || 10);
+let lastConnectAttemptAt = 0;
+const manualWaiting = new Set(); // selbst gestartet, wartet auf einen anderen, der gerade verbindet
+let slotWaitingFor = null; // Inhaber des Platzes sitzt nur seine 60 s nach einem Fehlschlag ab (verbindet gerade nicht) // Start des letzten Verbindungsversuchs (fuer CONNECT_MIN_GAP_MS)
+let connectGapTimer = null;
+let sequentialSettleTimer = null; // laeuft nach einem Login: erst danach ist der naechste dran
+const queueFails = {}; // Verbindung -> Fehlschlaege hintereinander, waehrend sie den Platz in der Warteschlange hatte
+const queueDeferred = new Set(); // Verbindungen, die nach zu vielen Fehlschlaegen den anderen den Vortritt lassen
+// Der Account, der gerade den Platz hat, ist wirklich online (bzw. hat ihn sonst sauber abgegeben)
+function sequentialSucceeded(username) {
+  delete queueFails[username];
+  queueDeferred.delete(username);
+}
 // Sicherheitsnetz pro Java-Account (unabhaengig von der Warteschlange): so lange darf ein Verbindungsversuch
 // ohne Login dauern, bevor er abgebrochen und neu gestartet wird. Die Zeit, in der ein Login-Code offen ist,
 // zaehlt nicht mit (darauf wartet ein Mensch).
@@ -1637,7 +1661,13 @@ function wakeLoginSiblings(key) {
 // opts.manual: jemand hat auf Start gedrueckt (Webseite, Discord) - auch waehrend einer Bedrock-Pause
 // opts.probe:  der eine Probe-Versuch am Ende einer Bedrock-Pause
 function requestBotStart(username, opts = {}) {
-  if (opts.manual) setUserStopped(username, false);
+  if (opts.manual) {
+    setUserStopped(username, false);
+    // Wer selbst auf Start drueckt: normaler Platz in der Reihenfolge, und ein Kick ist wieder eine Meldung wert
+    queueDeferred.delete(username);
+    delete queueFails[username];
+    delete kickNotifyThrottle[username];
+  }
   // Wer selbst auf Start drueckt, will ihn jetzt - kein Warten auf die Spielerliste mehr
   if (opts.manual && bots[username] && bots[username].tabCheck) {
     bots[username].tabCheck = null;
@@ -1662,7 +1692,16 @@ function requestBotStart(username, opts = {}) {
   if (bots[username]) bots[username].msaSkipped = false;
   if (bots[username] && bots[username].bot) return; // laeuft schon
   if (bots[username] && bots[username].pendingStart) return; // Bedrock: wartet gerade auf die Transport-Wahl
-  if (currentlyProcessing === username) return; // wird gerade schon versucht
+  if (currentlyProcessing === username) {
+    // wird gerade schon versucht - wartet er nur auf seinen naechsten Versuch und jemand drueckt
+    // Start, dann jetzt gleich (mit Mindestabstand) statt erst nach Ablauf der Wartezeit
+    if (opts.manual && reconnectTimers[username] && !(bots[username] && bots[username].bot)) {
+      clearTimeout(reconnectTimers[username]);
+      delete reconnectTimers[username];
+      attemptSequentialStart(username);
+    }
+    return;
+  }
   const targetProblem = connectionTargetProblem(username);
   if (targetProblem) {
     console.warn(`[Server] ${username} startet nicht: ${targetProblem}`);
@@ -1685,7 +1724,20 @@ function requestBotStart(username, opts = {}) {
       return;
     }
   }
+  // Wer selbst auf Start drueckt, muss nicht warten, nur weil ein anderer Account gerade seine 60 s
+  // nach einem Fehlschlag absitzt - in der Zeit verbindet sich ja keiner. Der Mindestabstand gilt
+  // trotzdem; der andere stellt sich nach seiner Wartezeit wieder an.
+  if (opts.manual && currentlyProcessing && currentlyProcessing !== username && slotWaitingFor === currentlyProcessing &&
+      !loginBusySibling(username)) {
+    const waiting = currentlyProcessing;
+    logChat(username, `--- Start gedrueckt: verbindet jetzt (${connLabel(waiting)} wartet noch auf seinen naechsten Versuch) ---`);
+    pendingReconnectSet.delete(username);
+    currentlyProcessing = null;
+    attemptSequentialStart(username);
+    return;
+  }
   pendingReconnectSet.add(username);
+  if (opts.manual) manualWaiting.add(username);
   // Status sofort auf "Warteschlange" setzen damit es auf der Webseite sichtbar ist
   if (bots[username] && bots[username].status !== 'online') {
     bots[username].status = 'Warteschlange...';
@@ -1720,13 +1772,22 @@ function scheduleGroupedReconnect(username) {
 function advanceSequentialQueue() {
   if (currentlyProcessing) return; // es ist schon jemand dran
   if (pendingReconnectSet.size === 0) return;
+  // Mindestabstand zum letzten Verbindungsversuch (siehe CONNECT_MIN_GAP_MS)
+  const gapLeft = lastConnectAttemptAt + CONNECT_MIN_GAP_MS - Date.now();
+  if (gapLeft > 0) {
+    if (!connectGapTimer) connectGapTimer = setTimeout(() => { connectGapTimer = null; advanceSequentialQueue(); }, gapLeft);
+    return;
+  }
 
   // IMMER von oben nach unten durch die echte Account-Liste gehen und den ersten warteneden
   // Account nehmen - so ist die Reihenfolge garantiert, egal wann wer eingereiht wurde.
-  const keys = allConnKeys();
+  const allKeys = allConnKeys();
   for (const k of pendingReconnectSet) {
-    if (!keys.includes(k)) pendingReconnectSet.delete(k); // Karteileichen (z.B. geloeschte Accounts)
+    if (!allKeys.includes(k)) pendingReconnectSet.delete(k); // Karteileichen (z.B. geloeschte Accounts)
   }
+  for (const k of queueDeferred) if (!allKeys.includes(k)) queueDeferred.delete(k);
+  // Wer nach zu vielen Fehlschlaegen den Vortritt laesst, kommt erst nach den anderen dran
+  const keys = allKeys.filter((k) => !queueDeferred.has(k)).concat(allKeys.filter((k) => queueDeferred.has(k)));
   let nextKey = null;
   for (const k of keys) {
     if (!pendingReconnectSet.has(k)) continue;
@@ -2146,15 +2207,70 @@ async function updateMsaCodeMessageNow(username, how, extra) {
   }
 }
 
+// Der Java-Account mit dem Platz in der Warteschlange hat es nicht geschafft (vor dem Login gescheitert,
+// kurz danach rausgeflogen oder der Versuch hing): nach 60 s DERSELBE nochmal, und er behaelt so lange
+// seinen Platz. Erst nach QUEUE_HOLD_MAX_FAILS Fehlschlaegen in Folge laesst er den anderen den Vortritt.
+function sequentialFailed(username, what) {
+  queueFails[username] = (queueFails[username] || 0) + 1;
+  const othersWaiting = [...pendingReconnectSet].some((k) => k !== username);
+  if (queueFails[username] >= QUEUE_HOLD_MAX_FAILS && othersWaiting) {
+    logChat(username, `--- ${what}, ${queueFails[username]} Versuche hintereinander gescheitert - erst sind die anderen wartenden Accounts dran ---`);
+    delete queueFails[username];
+    queueDeferred.add(username);
+    if (currentlyProcessing === username) currentlyProcessing = null;
+    if (bots[username]) bots[username].status = 'Warteschlange... (lässt den anderen den Vortritt)';
+    broadcastAccountList();
+    if (reconnectTimers[username]) clearTimeout(reconnectTimers[username]);
+    reconnectTimers[username] = setTimeout(() => {
+      delete reconnectTimers[username];
+      if (bots[username] && bots[username].bot) return;
+      if (!connectionExists(username) || (bots[username] && bots[username].manualStop)) return;
+      pendingReconnectSet.add(username);
+      advanceSequentialQueue();
+    }, SEQUENTIAL_RETRY_DELAY_MS);
+    advanceSequentialQueue();
+    return;
+  }
+  currentlyProcessing = username; // Platz behalten - kein anderer klopft in der Zwischenzeit an
+  logChat(username, `--- ${what}, erneuter Versuch in ${SEQUENTIAL_RETRY_DELAY_MS / 1000}s${othersWaiting ? ' (die anderen warten so lange)' : ''} ---`);
+  scheduleSequentialRetry(username);
+}
+
 function scheduleSequentialRetry(username) {
   if (bots[username]) {
     bots[username].status = `Erneuter Versuch in ${SEQUENTIAL_RETRY_DELAY_MS / 1000}s...`;
     broadcastAccountList();
   }
+  slotWaitingFor = username;
   reconnectTimers[username] = setTimeout(() => {
     delete reconnectTimers[username];
-    attemptSequentialStart(username);
+    if (slotWaitingFor === username) slotWaitingFor = null;
+    // Nach der Wartezeit entscheidet wieder die Reihenfolge der Liste: steht ein anderer wartender
+    // Account weiter oben (z.B. nach einem Server-Neustart, bei dem alle rausflogen), ist der zuerst dran.
+    if (currentlyProcessing === username) currentlyProcessing = null;
+    if (bots[username] && bots[username].bot) { advanceSequentialQueue(); return; }
+    if (!connectionExists(username) || (bots[username] && bots[username].manualStop)) { advanceSequentialQueue(); return; }
+    pendingReconnectSet.add(username);
+    if (currentlyProcessing) {
+      // In der Zwischenzeit hat jemand einen anderen Account selbst gestartet - nicht dazwischenfunken
+      if (bots[username]) { bots[username].status = 'Warteschlange...'; broadcastAccountList(); }
+      logChat(username, `--- erneuter Versuch wartet in der Warteschlange (gerade verbindet ${connLabel(currentlyProcessing)}) ---`);
+      return;
+    }
+    advanceSequentialQueue();
   }, SEQUENTIAL_RETRY_DELAY_MS);
+  // Hat jemand waehrend des gescheiterten Versuchs einen anderen Account selbst gestartet, ist der
+  // in der Wartezeit dran (wie bei einem Start-Klick waehrend der Wartezeit, siehe requestBotStart)
+  const keys = allConnKeys();
+  for (const k of manualWaiting) if (!keys.includes(k) || !pendingReconnectSet.has(k)) manualWaiting.delete(k);
+  const next = keys.find((k) => k !== username && manualWaiting.has(k) && !msaPaused.has(connUser(k)) && !loginBusySibling(k) &&
+    !(bots[k] && (bots[k].bot || bots[k].manualStop)));
+  if (next && currentlyProcessing === username) {
+    logChat(next, `--- selbst gestartet: verbindet jetzt (${connLabel(username)} wartet noch auf seinen naechsten Versuch) ---`);
+    pendingReconnectSet.delete(next);
+    currentlyProcessing = null;
+    attemptSequentialStart(next);
+  }
 }
 
 function attemptSequentialStart(username) {
@@ -2171,7 +2287,20 @@ function attemptSequentialStart(username) {
     logChat(username, `--- erneuter Versuch wartet in der Warteschlange (gerade verbindet ${connLabel(currentlyProcessing)}) ---`);
     return;
   }
+  // Mindestabstand zum letzten Versuch (siehe CONNECT_MIN_GAP_MS) - der Platz bleibt so lange reserviert
+  const gapLeft = lastConnectAttemptAt + CONNECT_MIN_GAP_MS - Date.now();
+  if (gapLeft > 0) {
+    currentlyProcessing = username;
+    slotWaitingFor = null;
+    if (reconnectTimers[username]) clearTimeout(reconnectTimers[username]);
+    reconnectTimers[username] = setTimeout(() => { delete reconnectTimers[username]; attemptSequentialStart(username); }, gapLeft);
+    return;
+  }
   currentlyProcessing = username;
+  slotWaitingFor = null;
+  manualWaiting.delete(username);
+  lastConnectAttemptAt = Date.now();
+  if (sequentialSettleTimer) { clearTimeout(sequentialSettleTimer); sequentialSettleTimer = null; }
   if (bots[username]) {
     bots[username].status = 'verbinde...';
     broadcastAccountList();
@@ -2198,12 +2327,26 @@ function attemptSequentialStart(username) {
         return;
       }
       forceKillBot(username);
-      currentlyProcessing = null;
-      scheduleSequentialRetry(username);
+      sequentialFailed(username, `Login-Versuch hing (keine Antwort nach ${SEQUENTIAL_WATCHDOG_MS / 1000}s)`);
     }
   }, SEQUENTIAL_WATCHDOG_MS);
 }
 let chatHistory = []; // [{ username, text, ts }] - nur vom primaeren Account
+
+// Nach dem Login/Spawn des Accounts, der den Platz hat: erst wenn er nach SEQUENTIAL_STEP_DELAY_MS
+// noch mit derselben Verbindung online ist, ist der naechste dran
+function holdUntilSettled(username, conn) {
+  if (sequentialSettleTimer) clearTimeout(sequentialSettleTimer);
+  sequentialSettleTimer = setTimeout(() => {
+    sequentialSettleTimer = null;
+    if (currentlyProcessing !== username) return;
+    const st = bots[username];
+    if (!st || st.bot !== conn || st.status !== 'online') return; // inzwischen beendet - das regelt das Verbindungsende
+    currentlyProcessing = null;
+    sequentialSucceeded(username);
+    advanceSequentialQueue();
+  }, SEQUENTIAL_STEP_DELAY_MS);
+}
 
 // ---------- Uptime-Tracking (wie lange ein Account heute schon online war) ----------
 const accountStats = {}; // username -> { totalMs, sessionStart, day, segments: [[start, ende], ...] }
@@ -2684,8 +2827,12 @@ const lastMassKickAt = {}; // serverId -> Zeitpunkt; damit "Alle offline" nicht 
 
 // Verhindert Dauerspam, wenn EIN Account (z.B. der vorderste in der Warteschlange bei
 // einer laengeren Wartung) alle 60s erneut versucht und dabei immer wieder gekickt wird.
-const kickNotifyThrottle = {}; // username -> Zeitpunkt der letzten Einzelmeldung
-const KICK_NOTIFY_THROTTLE_MS = 5 * 60 * 1000; // 5 Minuten
+// Wurde ein Account als gekickt gemeldet, kommt fuer ihn keine weitere Kick-Meldung, bis er wieder
+// KICK_REARM_MS am Stueck online war (oder jemand selbst auf Start drueckt). Frueher reichte schon
+// der Login - flog er waehrend eines Neustarts gleich wieder raus ("Wartungsarbeiten"), kam fuer
+// denselben Ausfall eine zweite Meldung.
+const kickNotifyThrottle = {}; // username -> Zeitpunkt der letzten Meldung (solange gesetzt: keine neue)
+const KICK_REARM_MS = Math.max(10, parseFloat(process.env.MC_KICK_REARM_S || '120') || 120) * 1000;
 
 function queueKickNotification(username, readableReason) {
   const sid = connServerId(username);
@@ -2700,12 +2847,20 @@ function flushKickBatch(sid) {
   const b = kickBatches[sid];
   if (!b) return;
   b.timer = null;
-  const batch = b.list;
+  let batch = b.list;
   b.list = [];
   if (batch.length === 0) return;
   const sv = getServer(sid);
   const where = !sv ? '' : ` (${sv.name})`;
 
+  // Schon gemeldet und seitdem nicht wieder stabil online -> derselbe Ausfall, keine neue Meldung
+  const fresh = batch.filter((x) => !kickNotifyThrottle[x.username]);
+  if (fresh.length < batch.length) {
+    const skipped = batch.filter((x) => kickNotifyThrottle[x.username]).map((x) => connLabel(x.username));
+    console.log(`[Discord] Kick-Meldung fuer ${skipped.join(', ')} uebersprungen (seit der letzten Meldung nicht wieder stabil online)`);
+  }
+  if (fresh.length === 0) return;
+  batch = fresh;
   if (batch.length > 1) {
     // Mehrere gleichzeitig -> eine gemeinsame Nachricht statt Einzelspam
     const reason = batch[0].readableReason;
@@ -2719,13 +2874,7 @@ function flushKickBatch(sid) {
     markNotableOutage(sid);
   } else {
     const { username, readableReason } = batch[0];
-    const now = Date.now();
-    if (kickNotifyThrottle[username] && now - kickNotifyThrottle[username] < KICK_NOTIFY_THROTTLE_MS) {
-      // Derselbe Account wurde erst vor Kurzem schon gemeldet (z.B. wiederholte
-      // Reconnect-Versuche waehrend einer laengeren Wartung) - nicht nochmal spammen
-      return;
-    }
-    kickNotifyThrottle[username] = now;
+    kickNotifyThrottle[username] = Date.now();
     sendDiscordEmbed({
       title: `⚠️ ${connLabel(username)} wurde gekickt`,
       description: readableReason.length > 300 ? readableReason.slice(0, 300) + '...' : readableReason,
@@ -3677,7 +3826,12 @@ function startBot(username) {
     // Nach jedem Login baut mineflayer die Spielerliste neu auf (alle gelten kurz als "neu")
     bots[username].tabListSince = Date.now();
     markOnline(username);
-    delete kickNotifyThrottle[username]; // erfolgreich verbunden -> naechster Kick ist wieder eine "neue" Meldung wert
+    // Erst wenn er KICK_REARM_MS am Stueck online bleibt, ist der naechste Kick wieder eine Meldung wert
+    if (bots[username].kickRearmTimer) clearTimeout(bots[username].kickRearmTimer);
+    bots[username].kickRearmTimer = setTimeout(() => {
+      if (bots[username]) bots[username].kickRearmTimer = null;
+      if (bots[username]?.bot === bot && bots[username].status === 'online') delete kickNotifyThrottle[username];
+    }, KICK_REARM_MS);
     // Haupt-Thread entlasten (siehe java-entlastung.js): Block-Aenderungen schlank verarbeiten,
     // Physik pausieren, solange er nur still steht
     if (MC_LEAN_BLOCK_UPDATES) javaEntlastung.attachLeanBlockUpdates(bot, { counter: javaBlockCounter });
@@ -3705,9 +3859,9 @@ function startBot(username) {
         clearTimeout(sequentialWatchdogTimer);
         sequentialWatchdogTimer = null;
       }
-      currentlyProcessing = null;
-      // Erfolgreich eingeloggt -> nach kurzer Pause ist der naechste Account in der Liste dran
-      setTimeout(() => advanceSequentialQueue(), SEQUENTIAL_STEP_DELAY_MS);
+      // Eingeloggt -> den Platz erst abgeben, wenn er nach SEQUENTIAL_STEP_DELAY_MS noch online ist.
+      // Fliegt er vorher raus, ist es ein Fehlschlag (connectionEnded: derselbe nochmal).
+      holdUntilSettled(username, bot);
     }
   });
 
@@ -3861,6 +4015,11 @@ function startBot(username) {
       clearTimeout(sequentialWatchdogTimer);
       sequentialWatchdogTimer = null;
     }
+    if (wasBeingSequentiallyProcessed && sequentialSettleTimer) {
+      clearTimeout(sequentialSettleTimer);
+      sequentialSettleTimer = null;
+    }
+    if (state && state.kickRearmTimer) { clearTimeout(state.kickRearmTimer); state.kickRearmTimer = null; }
 
     if (state) {
       if (state.hideTimer) clearTimeout(state.hideTimer);
@@ -3882,11 +4041,10 @@ function startBot(username) {
     }
 
     if (wasBeingSequentiallyProcessed) {
-      // War Teil der laufenden Sequenz und hat NICHT geklappt -> nach laengerer Pause
-      // DENSELBEN Account nochmal versuchen, bevor der naechste in der Liste drankommt
-      currentlyProcessing = null;
-      logChat(username, `--- Verbindung beendet (${endInfo}), erneuter Versuch in ${SEQUENTIAL_RETRY_DELAY_MS / 1000}s ---`);
-      scheduleSequentialRetry(username);
+      // War Teil der laufenden Sequenz und hat NICHT geklappt (auch: kurz nach dem Login wieder
+      // rausgeflogen) -> nach laengerer Pause DENSELBEN Account nochmal versuchen. Er behaelt so
+      // lange seinen Platz: kein anderer Account klopft in der Zwischenzeit an.
+      sequentialFailed(username, `Verbindung beendet (${endInfo})`);
       return;
     }
 
@@ -4504,8 +4662,7 @@ function connectBedrockClient(username, acc, route) {
 
     if (currentlyProcessing === username) {
       if (sequentialWatchdogTimer) { clearTimeout(sequentialWatchdogTimer); sequentialWatchdogTimer = null; }
-      currentlyProcessing = null;
-      setTimeout(() => advanceSequentialQueue(), SEQUENTIAL_STEP_DELAY_MS);
+      holdUntilSettled(username, client); // erst wenn er nach 10 s noch online ist, ist der naechste dran
     }
 
     // Auto-Chat-Aktionen ausfuehren
@@ -4701,6 +4858,7 @@ function stopBot(username) {
   if (bots[username]) bots[username].tabCheck = null; // wartet nicht mehr auf die Spielerliste
   // Falls der Account gerade nur in der Warteschlange wartet oder aktiv dran ist
   pendingReconnectSet.delete(username);
+  manualWaiting.delete(username);
   bpFor(username).waiting.delete(username);
   bedrockProbeEnded(username);
   shortSessionCount[username] = 0;
@@ -4722,6 +4880,7 @@ function stopBot(username) {
       clearTimeout(sequentialWatchdogTimer);
       sequentialWatchdogTimer = null;
     }
+    if (sequentialSettleTimer) { clearTimeout(sequentialSettleTimer); sequentialSettleTimer = null; }
     currentlyProcessing = null;
     advanceSequentialQueue();
   }
@@ -5091,12 +5250,14 @@ function renameAccount(oldUsername, newUsername) {
 // Alle Stellen, die einen Verbindungs-Schluessel benutzen, auf einen neuen Schluessel umziehen
 function moveConnKey(oldKey, newKey) {
   for (const map of [bots, accountStats, reconnectTimers, reconnectFailCount, shortSessionCount, kickNotifyThrottle,
-    startSources, msaCodeCount, msaCodeMessages, msaDiscordQueue]) {
+    startSources, msaCodeCount, msaCodeMessages, msaDiscordQueue, queueFails]) {
     if (Object.prototype.hasOwnProperty.call(map, oldKey)) {
       map[newKey] = map[oldKey];
       delete map[oldKey];
     }
   }
+  if (queueDeferred.delete(oldKey)) queueDeferred.add(newKey);
+  if (manualWaiting.delete(oldKey)) manualWaiting.add(newKey);
   const bp = bpFor(oldKey);
   for (const set of [pendingReconnectSet, msaPaused, bp.waiting]) {
     if (set.has(oldKey)) { set.delete(oldKey); set.add(newKey); }
@@ -5324,6 +5485,9 @@ function removeConnection(username, serverId) {
   delete shortSessionCount[key];
   delete kickNotifyThrottle[key];
   delete startSources[key];
+  delete queueFails[key];
+  queueDeferred.delete(key);
+  manualWaiting.delete(key);
   return key;
 }
 

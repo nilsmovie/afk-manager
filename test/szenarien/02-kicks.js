@@ -13,6 +13,9 @@ module.exports = {
     const meldungen = () => t.discord.nachrichten('MELDUNGEN').map(t.discord.text)
     await t.warteBis(() => meldungen().length > 0, 5000)
     const vorher = meldungen().length
+    // Die Warteschlange gibt den Platz erst frei, wenn der letzte Login 10 s gehalten hat -
+    // ein Kick davor zaehlt als gescheiterter Versuch. Hier soll es ein "normaler" Massen-Kick sein.
+    await t.warte(12000)
 
     // Massen-Kick (Server-Neustart): eine Sammelmeldung, keine "Alle offline"-Meldung
     for (const n of ['charlie', 'alpha', 'bravo']) t.java(n).kick(JSON.stringify({ text: 'Server startet neu' }))
@@ -32,7 +35,9 @@ module.exports = {
     t.java('charlie').einloggen()
     t.chk('"Alle wieder online" nach dem letzten', await t.warteBis(() => meldungen().slice(v2).some((m) => /Alle Accounts wieder online/.test(m) && /3\/3/.test(m)), 5000), meldungen().slice(v2))
 
-    // Einzelner Kick: Einzelmeldung, zweiter Kick innerhalb von 5 Minuten wird nicht gemeldet
+    // Einzelner Kick: Einzelmeldung, zweiter Kick vor dem naechsten stabilen Login wird nicht gemeldet.
+    // Neu gemeldet wird erst, wenn der Account seit der letzten Meldung 2 Minuten am Stueck online war.
+    await t.warte(130000)
     const v3 = meldungen().length
     t.java('bravo').kick(JSON.stringify({ text: 'Du warst zu lange AFK' }))
     await t.warte(9000)

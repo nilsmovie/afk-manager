@@ -121,6 +121,7 @@ class FakeJavaBot extends EventEmitter {
     super()
     this.opts = opts
     this.username = opts.username
+    this.erstelltUm = fakeNow() // Testuhr: wann der Manager diesen Verbindungsversuch gestartet hat
     this.gesendet = []
     this.geschrieben = []
     this.beendet = false

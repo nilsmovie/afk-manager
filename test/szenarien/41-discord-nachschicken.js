@@ -47,6 +47,8 @@ module.exports = {
       await t.warteBis(() => t.javaAlle('bravo').length === 2, 60000)
       await einloggen(['bravo'])
       await t.warteBis(alleOnline, 10000)
+      // bravo wurde eben gemeldet: erst nach 2 Minuten am Stueck online ist ein Kick wieder eine Meldung wert
+      await t.warte(130000)
       for (const n of ['charlie', 'alpha', 'bravo']) t.java(n).kick(JSON.stringify({ text: 'Server startet neu' }))
       await t.warte(9000)
       for (const n of ['alpha', 'bravo', 'charlie']) {

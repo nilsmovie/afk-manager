@@ -63,7 +63,9 @@ module.exports = {
     t.chk('Java: kein neuer Versuch, kein neuer Code von selbst', t.javaAlle('alpha').length === anzahl && (await t.status('alpha')) === 'Microsoft lehnt Login ab – Konto prüfen', [t.javaAlle('alpha').length, anzahl, await t.status('alpha')])
     t.chk('Andere Accounts laufen weiter', await t.warteBis(() => t.java('bravo'), 5000))
     await t.api('POST', '/api/start/alpha')
-    t.chk('Java: Start versucht es neu', await t.warteBis(() => t.javaAlle('alpha').length === anzahl + 1, 10000))
+    // Verbindet gerade bravo (haengt im Test), wartet alpha dessen Versuch ab (Sicherheitsnetz 45 s) und
+    // ist dann vor bravos naechstem Versuch dran
+    t.chk('Java: Start versucht es neu', await t.warteBis(() => t.javaAlle('alpha').length === anzahl + 1, 60000))
     t.java('alpha').einloggen()
     t.chk('Java: dann online', await t.warteBis(async () => (await t.status('alpha')) === 'online', 5000))
 
@@ -84,6 +86,6 @@ module.exports = {
     await t.warte(10 * 60 * 1000)
     t.chk('Bedrock: kein neuer Versuch von selbst', t.bedrockClients.length === bAnzahl && (await t.status('.nils')) === 'Microsoft lehnt Login ab – Konto prüfen', [t.bedrockClients.length, bAnzahl, await t.status('.nils')])
     await t.api('POST', '/api/start/.nils')
-    t.chk('Bedrock: Start versucht es neu', await t.warteBis(() => t.bedrockClients.length > bAnzahl, 10000))
+    t.chk('Bedrock: Start versucht es neu', await t.warteBis(() => t.bedrockClients.length > bAnzahl, 60000))
   },
 }
