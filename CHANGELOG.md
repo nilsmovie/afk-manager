@@ -11,12 +11,13 @@
 - Mindestabstand zwischen zwei Verbindungsversuchen: `MC_CONNECT_MIN_GAP_S` (Standard 5).
 - Nach `MC_QUEUE_HOLD_MAX_FAILS` (Standard 10) Fehlschlägen hintereinander lässt ein Account den anderen
   wartenden den Vortritt ("Warteschlange... (lässt den anderen den Vortritt)"); Start drücken setzt das zurück.
-  Drückt jemand Start, während der Account seine 60 s wartet, versucht er es gleich.
+  Drückt jemand Start, während der Account seine 60 s wartet, versucht er es gleich. Selbst gestartete
+  Accounts dürfen auch die Wartezeit eines anderen nutzen (`manualWaiting`, `slotWaitingFor`).
 - Kick-Meldungen: Nach einer Meldung (einzeln oder in der Sammelmeldung) kommt für denselben Account
   erst wieder eine, wenn er `MC_KICK_REARM_S` (Standard 120 s) am Stück online war – vorher reichte der
   Login, und es gab für denselben Ausfall eine zweite Meldung. Die alte 5-Minuten-Sperre fällt weg;
   Start drücken hebt die Sperre auf. Übersprungene Meldungen stehen in der Konsole.
-- Szenario 02 wartet vor dem Massen-Kick, bis die Warteschlange fertig ist; neues Szenario 64 (27 ok).
+- Szenario 02 wartet vor dem Massen-Kick, bis die Warteschlange fertig ist; Szenarien 33, 41, 47 und 53 an die strikte Reihenfolge angepasst; neues Szenario 64 (27 ok).
 
 ## Reihenfolge der Accounts ändern (Dezember 2026)
 

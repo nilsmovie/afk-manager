@@ -47,11 +47,11 @@ module.exports = {
     // 3) Dritter Fehlschlag (MC_QUEUE_HOLD_MAX_FAILS=3): alpha laesst den anderen den Vortritt.
     //    bravo kommt trotzdem erst 5 s nach alphas letztem Versuch (Mindestabstand).
     t.chk('Dritter Versuch von alpha', await t.warteBis(() => t.javaAlle('alpha').length === 3, 70000))
-    const alphaVersuch = t.zeit.jetzt()
+    const alphaVersuch = t.java('alpha').erstelltUm
     await t.warte(1000)
     t.java('alpha').trennen()
-    let bravoZeit = null
-    const bravoKam = await t.warteBis(() => { if (t.java('bravo')) { bravoZeit = t.zeit.jetzt(); return true } return false }, 20000)
+    const bravoKam = await t.warteBis(() => t.java('bravo'), 20000)
+    const bravoZeit = bravoKam && t.java('bravo').erstelltUm
     t.chk('Nach 3 Fehlschlägen ist bravo dran', bravoKam)
     t.chk('...frühestens 5 s nach alphas Versuch', bravoZeit && bravoZeit - alphaVersuch >= 4900, bravoZeit && `${Math.round((bravoZeit - alphaVersuch) / 100) / 10} s`)
     t.chk('Im Log: Vortritt', t.logEnthaelt(/\[alpha\].*3 Versuche hintereinander gescheitert - erst sind die anderen wartenden Accounts dran/))

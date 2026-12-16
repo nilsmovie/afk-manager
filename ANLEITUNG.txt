@@ -218,6 +218,9 @@ Gut zu wissen:
      oben nach unten in der Liste weiter. Zwischen zwei Versuchen liegen immer
      mindestens 5 Sekunden (MC_CONNECT_MIN_GAP_S), sonst meldet Paper
      "Connection throttled! Please wait before reconnecting.".
+   * Drückst du selbst auf Start, während ein anderer Account nur seine 60
+     Sekunden absitzt, verbindet dein Account gleich (verbindet der andere
+     gerade wirklich, kommt deiner direkt nach dessen Versuch dran).
    * Scheitert derselbe Account 10-mal hintereinander, lässt er den anderen
      wartenden Accounts den Vortritt und kommt danach wieder dran
      (MC_QUEUE_HOLD_MAX_FAILS=10). So hält ein kaputter Account nicht alle auf.

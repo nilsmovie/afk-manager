@@ -3,7 +3,8 @@
 //     Verbindung auf und meldet nie ein Ende. Der Manager beendet den Versuch selbst und versucht es
 //     nach 60 s erneut, statt für immer auf "verbinde..." zu stehen.
 //  B) Die 60-s-Wiederholung eines gescheiterten Accounts drängelt sich nicht mehr vor einen Account,
-//     der gerade verbindet (das schaltete dessen Sicherheitsnetz ab), sondern reiht sich ein.
+//     der gerade verbindet (das schaltete dessen Sicherheitsnetz ab), sondern reiht sich ein. Wer
+//     selbst Start drückt, während ein anderer nur seine 60 s absitzt, verbindet gleich.
 //  C) Sicherheitsnetz pro Account: nach einer Code-Eingabe hängt die Verbindung -> nach 3 Minuten
 //     neuer Versuch. Solange ein Code offen ist, zählt die Zeit nicht.
 module.exports = {
@@ -55,10 +56,12 @@ module.exports = {
     t.chk('B: ... und startet nicht dazwischen', versuche('alpha') === alphaVorher, versuche('alpha'))
     t.chk('B: charlies Sicherheitsnetz greift trotzdem (45 s)', await t.warteBis(() => t.logEnthaelt(/Sequenz-Sicherheitsnetz ausgeloest fuer charlie/), 40000))
     const charlie2 = versuche('charlie')
-    t.chk('B: charlie neuer Versuch', await neuerVersuch('charlie', charlie2), versuche('charlie'))
-    t.java('charlie').einloggen()
-    t.chk('B: danach ist alpha dran', await neuerVersuch('alpha', alphaVorher, 60000), versuche('alpha'))
+    // charlie behaelt nach dem Fehlschlag seinen Platz (60 s wartet keiner), danach entscheidet die Liste
+    t.chk('B: danach ist alpha dran (Reihenfolge der Liste)', await neuerVersuch('alpha', alphaVorher, 90000), versuche('alpha'))
+    t.chk('B: ... und charlie wartet so lange', versuche('charlie') === charlie2, versuche('charlie'))
     t.java('alpha').einloggen()
+    t.chk('B: dann charlie neuer Versuch', await neuerVersuch('charlie', charlie2, 60000), versuche('charlie'))
+    t.java('charlie').einloggen()
     t.chk('B: am Ende alle online', await t.warteBis(async () => (await t.liste()).every((a) => a.status === 'online'), 30000), await t.liste())
 
     // ---------- C) Sicherheitsnetz pro Account (3 Minuten), Code-Zeit zählt nicht ----------
