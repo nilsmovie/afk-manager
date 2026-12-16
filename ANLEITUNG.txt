@@ -7,7 +7,8 @@ Server online (Java und Bedrock). Du steuerst alles über ein Web-Dashboard im
 Browser und optional über Discord (Befehle, Benachrichtigungen, Chat-Spiegel).
 
 Der Manager meldet sich nach Kicks oder Server-Neustarts automatisch wieder an,
-und zwar nacheinander von oben nach unten in der Account-Liste.
+und zwar nacheinander von oben nach unten in der Account-Liste (die
+Reihenfolge änderst du mit "↕ Reihenfolge", siehe Abschnitt 2).
 
 
 ------------------------------------------------------------------------------
@@ -162,6 +163,15 @@ Buttons pro Account:
                       Neu hinzugefügte Accounts starten mit 🔕 (aus);
                       bestehende Accounts behalten ihre Einstellung.
    ✕                  Account entfernen (löscht auch den gespeicherten Login)
+
+Reihenfolge ändern (Owner/Admin): Oben in der Account-Karte "↕ Reihenfolge"
+drücken. Statt der Knöpfe stehen dann Platz-Nummer, "▲ Hoch" und "▼ Runter" da;
+jeder Druck verschiebt den Account um einen Platz und wird sofort gespeichert.
+"✓ Fertig" zeigt wieder die normalen Knöpfe. Die Reihenfolge gilt überall:
+Liste im Dashboard, Übersicht im Discord und vor allem der Reconnect - nach
+einem Kick oder Server-Neustart verbindet der oberste wartende Account zuerst.
+Das wirkt sofort, auch für Accounts, die gerade schon in der Warteschlange
+stehen. Weitere Server eines Accounts wandern mit ihm mit.
 
 Balken unter dem Account (Zeitleiste von heute): links ist 0 Uhr, rechts 24 Uhr,
 die feinen Striche stehen bei 6, 12 und 18 Uhr. Farbig markiert ist, zu welcher
