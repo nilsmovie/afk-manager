@@ -19,7 +19,8 @@ try { NAMES = require('./bedrock-namen') } catch (e) { NAMES = {} }
 // jedem Mob, der Schaden nimmt - der Bedrock-Thread reicht davon nur die eigenen Werte weiter
 // (bedrockTuning.slimEvent), ebenso von block_entity_data nur Blöcke mit eigenem Namen.
 const PACKETS = ['item_registry', 'inventory_content', 'inventory_slot', 'player_hotbar', 'modal_form_request', 'clientbound_close_form',
-  'start_game', 'update_attributes', 'block_entity_data', 'container_open', 'container_close', 'item_stack_response']
+  'start_game', 'update_attributes', 'block_entity_data', 'container_open', 'container_close', 'item_stack_response',
+  'move_player', 'change_dimension']
 
 const SLOT_COUNT = 46 // wie bei Java: 0 Ergebnis, 1-4 Crafting, 5-8 Rüstung, 9-35 Inventar, 36-44 Schnellleiste, 45 Zweithand
 const MAX_FORM_JSON = 64 * 1024
@@ -196,7 +197,7 @@ function baseInfo (name, slot, count) {
   const reg = java()
   const def = reg && reg.itemsByName ? reg.itemsByName[name] : null
   const label = ingame.germanName(name) || (def && def.displayName) || name.replace(/_/g, ' ')
-  return { slot, name, label, count, stackSize: (def && def.stackSize) || 64, enchants: [], _def: def }
+  return { slot, name, label, count, stackSize: (def && def.stackSize) || 64, enchants: [], edible: ingame.isConsumable(name, reg) || undefined, _def: def }
 }
 function displayOf (nbt) {
   const d = nbt && nbt.display && typeof nbt.display === 'object' ? nbt.display : {}
@@ -407,6 +408,29 @@ function javaWindowType (bedrockType, size) {
 const CLICK_TYPES = new Set(['container', 'hopper', 'dispenser', 'dropper'])
 const MAX_WINDOW = 54
 const CLICK_TIMEOUT_MS = 4000
+// Eigenes Inventar bedienen: wie ein Spieler öffnet der Account es kurz (interact
+// "open_inventory", Geyser antwortet mit container_open Nummer 0), klickt und schließt es wieder.
+// Offen lassen geht nicht lange: Öffnet der Server währenddessen ein Menü, schließt Geyser das
+// Inventar mit einem Block-Trick, den der Account nicht mitbekommt, und wartet auf die
+// Bestätigung - darum schließt er es spätestens nach OWN_IDLE_MS (dann legt der Java-Server ein
+// Item an der Maus zurück ins Inventar).
+const OWN_OPEN_TIMEOUT_MS = 3000
+const OWN_IDLE_MS = 15000
+const EAT_WAIT_MS = 4500
+const EYE_HEIGHT = 1.62 // Bedrock zählt die Position der Augen, Java die der Füße
+const DIMENSIONS = { 0: 'overworld', 1: 'nether', 2: 'end', overworld: 'overworld', nether: 'nether', end: 'end' }
+const JAVA_DIMENSION = { overworld: 'overworld', nether: 'the_nether', end: 'the_end' }
+const ALWAYS_EDIBLE = new Set(['potion', 'milk_bucket', 'honey_bottle', 'golden_apple', 'enchanted_golden_apple', 'chorus_fruit', 'suspicious_stew'])
+// Item für Pakete, in denen Geyser nur die Art prüft (gehaltenes Item): ohne NBT
+const AIR = { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0 }
+const plainItem = (it) => (it && it.network_id ? {
+  network_id: it.network_id,
+  count: Number(it.count) || 1,
+  metadata: Number(it.metadata) || 0,
+  has_stack_id: false,
+  block_runtime_id: Number(it.block_runtime_id) || 0,
+  extra: { ...(it.extra || {}), has_nbt: false, nbt: undefined, can_place_on: [], can_destroy: [] },
+} : AIR)
 const sameItem = (a, b) => !!a && !!b && a.network_id === b.network_id && (Number(a.metadata) || 0) === (Number(b.metadata) || 0) &&
   JSON.stringify((a.extra && a.extra.nbt) || null) === JSON.stringify((b.extra && b.extra.nbt) || null)
 const withCount = (item, count) => (count > 0 ? { ...item, count } : null)
@@ -432,6 +456,10 @@ function track (client, opts = {}) {
     early: null, // Inhalt eines Fensters, das noch nicht offen ist ({ id, items, at })
     form: null, // { seq, id, form, at }
     seq: 0,
+    position: null, // { x, y, z, yaw } - Füße wie bei Java
+    dimension: null, // overworld / nether / end
+    own: { open: false, waiter: null, timer: null }, // eigenes Inventar offen?
+    pickedFrom: null, // woher das Item an der Maus kam (dorthin kommt es bevorzugt zurück)
   }
   const log = typeof opts.onLog === 'function' ? opts.onLog : () => {}
   // Version erst beim Lesen holen: beim Thread-Client steht sie erst nach dem Start fest
@@ -468,7 +496,18 @@ function track (client, opts = {}) {
   })
   const real = (it) => (it && it.network_id ? it : null)
 
-  on('start_game', () => {})
+  on('start_game', (p) => { if (DIMENSIONS[p.dimension]) state.dimension = DIMENSIONS[p.dimension] })
+  on('move_player', (p) => {
+    const { x, y, z } = p.position || {}
+    // nach einem Dimensionswechsel steht Geyser kurz auf (0, 32767, 0)
+    if (![x, y, z].every(Number.isFinite) || y > 30000) return
+    const yaw = Number.isFinite(p.yaw) ? Math.PI - (p.yaw * Math.PI) / 180 : null // wie mineflayer
+    state.position = { x, y: y - EYE_HEIGHT, z, yaw }
+  })
+  on('change_dimension', (p) => {
+    if (DIMENSIONS[p.dimension]) state.dimension = DIMENSIONS[p.dimension]
+    state.position = null // die neue kommt gleich mit move_player
+  })
   on('item_registry', (p) => {
     const list = Array.isArray(p.itemstates) ? p.itemstates : []
     const map = new Map()
@@ -511,7 +550,15 @@ function track (client, opts = {}) {
   })
   on('container_open', (p) => {
     const id = winNum(p.window_id)
+    if (id === 0) {
+      // eigenes Inventar ist offen (Antwort auf unser open_inventory)
+      state.own.open = true
+      if (state.own.waiter) state.own.waiter()
+      return
+    }
     if (!Number.isInteger(id) || id < 1 || id > 100) return
+    state.own.open = false // ein Fenster vom Server ersetzt das eigene Inventar
+    clearTimeout(state.own.timer)
     const c = p.coordinates || {}
     const titleRaw = state.named.get(`${c.x},${c.y},${c.z}`) || ''
     finishPending(true) // ein Klick, der das neue Fenster geöffnet hat (z.B. nächste Seite), ist angekommen
@@ -522,6 +569,7 @@ function track (client, opts = {}) {
   })
   on('container_close', (p) => {
     if (state.window && winNum(p.window_id) === state.window.id) { state.window = null; finishPending(true) }
+    if (winNum(p.window_id) === 0) { state.own.open = false; clearTimeout(state.own.timer) }
     // Schließt der Server das Fenster, bestätigt das echte Spiel das mit einem eigenen container_close.
     // Geyser wartet darauf - ohne die Bestätigung öffnet es danach kein Fenster mehr.
     // (Unser eigenes Schließen schickt Geyser mit server=false zurück - darauf nicht antworten.)
@@ -536,6 +584,8 @@ function track (client, opts = {}) {
       if (r.status !== 'ok') {
         // abgelehnt: so tun, als wäre nichts passiert (Geyser schickt den richtigen Stand nach)
         state.inv = pend.before.inv
+        state.armor = pend.before.armor
+        state.offhand = pend.before.offhand
         state.cursor = pend.before.cursor
         if (state.window && pend.before.window) state.window.items = pend.before.window
         finishPending(false)
@@ -549,6 +599,8 @@ function track (client, opts = {}) {
           const n = Number(sl.slot)
           if (cid === 'cursor') state.cursor = fix(state.cursor)
           else if (cid === 'hotbar_and_inventory' || cid === 'inventory' || cid === 'hotbar') { if (n >= 0 && n < 36) state.inv[n] = fix(state.inv[n]) }
+          else if (cid === 'armor') { if (n >= 0 && n < 4) state.armor[n] = fix(state.armor[n]) }
+          else if (cid === 'offhand') state.offhand = fix(state.offhand)
           else if (state.window && (cid === 'container' || cid === 'shulker' || cid === 'barrel') && n >= 0 && n < state.window.items.length) state.window.items[n] = fix(state.window.items[n])
         }
       }
@@ -603,7 +655,7 @@ function track (client, opts = {}) {
   function sendRequest (actions) {
     const requestId = state.requestId
     state.requestId -= 2 // wie das Spiel: -1, -3, -5 ...
-    const before = { inv: state.inv.slice(), cursor: state.cursor, window: state.window ? state.window.items.slice() : null }
+    const before = { inv: state.inv.slice(), armor: state.armor.slice(), offhand: state.offhand, cursor: state.cursor, window: state.window ? state.window.items.slice() : null }
     return { requestId, before, actions }
   }
   function commit (req, apply) {
@@ -618,6 +670,141 @@ function track (client, opts = {}) {
           cause: 'chat_public',
         }],
       })
+    })
+  }
+
+  // Ein Klick wie im Spiel auf einen Platz (ref) bzw. außerhalb (ref = null): Linksklick nimmt
+  // den Stapel an die Maus (bzw. legt ab/tauscht), Rechtsklick die größere Hälfte (bzw. legt eins ab)
+  async function clickRef (ref, button) {
+    if (state.pending) throw new Error('Moment - der letzte Klick ist noch unterwegs')
+    const cur = state.cursor
+    let req
+    let apply
+    let item = null
+    if (!ref) {
+      if (!cur) throw new Error('Nichts an der Maus')
+      const count = button === 1 ? 1 : cur.count
+      req = sendRequest([{ type_id: 'drop', count, source: CURSOR(cur), randomly: false }])
+      apply = () => { state.cursor = withCount(cur, cur.count - count) }
+      item = cur
+    } else {
+      const target = ref.get()
+      if (!cur) {
+        if (!target) throw new Error('Leerer Platz')
+        const count = button === 1 ? target.count - Math.floor(target.count / 2) : target.count
+        req = sendRequest([{ type_id: 'take', count, source: slotInfo(ref.name, ref.idx, target), destination: CURSOR(null) }])
+        apply = () => { state.cursor = withCount(target, count); ref.set(withCount(target, target.count - count)) }
+        item = target
+      } else if (!target || sameItem(cur, target)) {
+        const info = target ? itemInfo(target, 0, names()) : null
+        const room = target ? ((info && info.stackSize) || 64) - target.count : cur.count
+        const count = Math.min(button === 1 ? 1 : cur.count, room)
+        if (count <= 0) throw new Error('Der Stapel ist schon voll')
+        req = sendRequest([{ type_id: 'place', count, source: CURSOR(cur), destination: slotInfo(ref.name, ref.idx, target) }])
+        apply = () => { ref.set(withCount(cur, (target ? target.count : 0) + count)); state.cursor = withCount(cur, cur.count - count) }
+        item = cur
+      } else {
+        req = sendRequest([{ type_id: 'swap', source: CURSOR(cur), destination: slotInfo(ref.name, ref.idx, target) }])
+        apply = () => { ref.set(cur); state.cursor = target }
+        item = target
+      }
+    }
+    const ok = await commit(req, apply)
+    if (!ok) throw new Error('Der Server hat den Klick abgelehnt')
+    return { item }
+  }
+
+  // ---------- Eigenes Inventar (Plätze wie bei Java: 5-8 Rüstung, 9-35 Inventar, 36-44 Schnellleiste, 45 Zweithand) ----------
+  function ownRef (slot) {
+    if (!Number.isInteger(slot)) return null
+    if (slot >= 5 && slot <= 8) { const i = slot - 5; return { get: () => state.armor[i], set: (v) => { state.armor[i] = v }, name: 'armor', idx: i } }
+    if (slot >= 9 && slot <= 35) return { get: () => state.inv[slot], set: (v) => { state.inv[slot] = v }, name: 'inventory', idx: slot }
+    if (slot >= 36 && slot <= 44) { const i = slot - 36; return { get: () => state.inv[i], set: (v) => { state.inv[i] = v }, name: 'hotbar', idx: i } }
+    if (slot === 45) return { get: () => state.offhand, set: (v) => { state.offhand = v }, name: 'offhand', idx: 1 }
+    return null
+  }
+  // Aktionen nacheinander (zwei gleichzeitige würden sich durcheinanderbringen), mit Zeitlimit
+  let chain = Promise.resolve()
+  function exclusive (fn, ms = 15000) {
+    const run = chain.catch(() => {}).then(() => new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('Zeitüberschreitung')), ms)
+      Promise.resolve().then(fn).then((r) => { clearTimeout(t); resolve(r) }, (e) => { clearTimeout(t); reject(e) })
+    }))
+    chain = run
+    return run
+  }
+  const ownId = () => (ctx.ownId !== undefined ? BigInt(ctx.ownId) : null)
+  function openOwn () {
+    if (state.window) return Promise.reject(new Error('Gerade ist ein Fenster offen – bitte dort klicken'))
+    clearTimeout(state.own.timer)
+    if (state.own.open) return Promise.resolve()
+    const id = ownId()
+    if (id === null) return Promise.reject(new Error('Der Account ist noch nicht im Spiel'))
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { state.own.waiter = null; reject(new Error('Das Inventar ging nicht auf (keine Antwort vom Server)')) }, OWN_OPEN_TIMEOUT_MS)
+      state.own.waiter = () => { clearTimeout(timer); state.own.waiter = null; resolve() }
+      client.queue('interact', { action_id: 'open_inventory', target_entity_id: id, has_position: false })
+    })
+  }
+  function closeOwn () {
+    clearTimeout(state.own.timer)
+    if (!state.own.open) return
+    state.own.open = false
+    try { client.queue('container_close', { window_id: 'inventory', window_type: 'inventory', server: false }) } catch (_) {}
+  }
+  // Nach einer Aktion: gleich wieder schließen - hängt etwas an der Maus, erst nach einer Weile
+  function afterOwn () {
+    clearTimeout(state.own.timer)
+    if (!state.own.open) return
+    if (!state.cursor) return closeOwn()
+    state.own.timer = setTimeout(closeOwn, OWN_IDLE_MS)
+    if (state.own.timer.unref) state.own.timer.unref()
+  }
+  async function putBack () {
+    for (let round = 0; round < 8 && state.cursor; round++) {
+      const c = state.cursor
+      const fits = (sl) => {
+        const it = ownRef(sl).get()
+        if (!it) return true
+        const info = itemInfo(it, 0, names())
+        return sameItem(it, c) && it.count < ((info && info.stackSize) || 64)
+      }
+      let target = -1
+      const from = state.pickedFrom
+      if (Number.isInteger(from) && from >= 9 && from <= 45 && fits(from)) target = from
+      for (let sl = 9; sl <= 44 && target < 0; sl++) if (ownRef(sl).get() && fits(sl)) target = sl
+      for (let sl = 9; sl <= 44 && target < 0; sl++) if (!ownRef(sl).get()) target = sl
+      if (target < 0) throw new Error('Kein Platz frei für das Item an der Maus – erst etwas wegwerfen')
+      await clickRef(ownRef(target), 0)
+    }
+    if (!state.cursor) state.pickedFrom = null
+  }
+  // Item von einem Platz auf einen anderen (wie mineflayer: nehmen, ablegen/tauschen, Rest zurück)
+  async function moveOwn (from, to) {
+    const a = ownRef(from)
+    const b = ownRef(to)
+    if (state.cursor) await putBack()
+    await clickRef(a, 0)
+    try {
+      await clickRef(b, 0)
+    } finally {
+      if (state.cursor && !a.get()) await clickRef(a, 0).catch(() => {})
+    }
+    if (state.cursor) await putBack()
+  }
+  // Warten, bis auf einem Platz weniger bzw. etwas anderes liegt (z.B. nach dem Essen) - ein
+  // unverändert neu geschickter Platz zählt nicht
+  function waitSlotChange (ref, before, ms) {
+    return new Promise((resolve) => {
+      const t0 = Date.now()
+      const tick = () => {
+        const now = ref.get()
+        if (!now || !sameItem(now, before) || Number(now.count) < Number(before.count)) return resolve(true)
+        if (Date.now() - t0 >= ms) return resolve(false)
+        const t = setTimeout(tick, 100)
+        if (t.unref) t.unref()
+      }
+      tick()
     })
   }
 
@@ -638,16 +825,22 @@ function track (client, opts = {}) {
         quickBar: state.quickBar,
         windowOpen: !!state.window,
         window: view.windowSnapshot(),
-        cursor: null,
+        cursor: state.window ? null : itemInfo(state.cursor, -1, n),
         vehicle: null,
         inBoat: false,
         health: state.health,
         food: state.food,
-        position: null,
-        dimension: null,
+        position: state.position ? {
+          x: Math.round(state.position.x * 10) / 10,
+          y: Math.round(state.position.y * 10) / 10,
+          z: Math.round(state.position.z * 10) / 10,
+          yaw: state.position.yaw === null ? null : Math.round(state.position.yaw * 1000) / 1000,
+        } : null,
+        dimension: state.dimension ? { type: JAVA_DIMENSION[state.dimension], world: null } : null,
         icons: ingame.iconsVersion(),
         bedrock: true,
-        readOnly: true,
+        noCraft: true, // Craften geht bei Bedrock (noch) nicht
+        readOnly: false,
         waitingForServer: !state.seen,
       }
     },
@@ -682,44 +875,143 @@ function track (client, opts = {}) {
       if (!CLICK_TYPES.has(w.type)) throw new Error('In diesem Fenster gehen bei Bedrock keine Klicks')
       if (button !== 0 && button !== 1) throw new Error('Ungültiger Klick')
       if (state.pending) throw new Error('Moment - der letzte Klick ist noch unterwegs')
-      const cur = state.cursor
-      let req
-      let apply
-      let item = null
-      if (slot === -999) {
-        if (!cur) throw new Error('Nichts an der Maus')
-        const count = button === 1 ? 1 : cur.count
-        req = sendRequest([{ type_id: 'drop', count, source: CURSOR(cur), randomly: false }])
-        apply = () => { state.cursor = withCount(cur, cur.count - count) }
-        item = cur
-      } else {
-        const size = windowSize()
-        const ref = slotRef(slot, size)
+      let ref = null
+      if (slot !== -999) {
+        ref = slotRef(slot, windowSize())
         if (!ref) throw new Error('Diesen Platz gibt es nicht')
-        const target = ref.get()
-        if (!cur) {
-          if (!target) throw new Error('Leerer Platz')
-          const count = button === 1 ? target.count - Math.floor(target.count / 2) : target.count
-          req = sendRequest([{ type_id: 'take', count, source: slotInfo(ref.name, ref.idx, target), destination: CURSOR(null) }])
-          apply = () => { state.cursor = withCount(target, count); ref.set(withCount(target, target.count - count)) }
-          item = target
-        } else if (!target || sameItem(cur, target)) {
-          const info = target ? itemInfo(target, 0, names()) : null
-          const room = target ? ((info && info.stackSize) || 64) - target.count : cur.count
-          const count = Math.min(button === 1 ? 1 : cur.count, room)
-          if (count <= 0) throw new Error('Der Stapel ist schon voll')
-          req = sendRequest([{ type_id: 'place', count, source: CURSOR(cur), destination: slotInfo(ref.name, ref.idx, target) }])
-          apply = () => { ref.set(withCount(cur, (target ? target.count : 0) + count)); state.cursor = withCount(cur, cur.count - count) }
-          item = cur
-        } else {
-          req = sendRequest([{ type_id: 'swap', source: CURSOR(cur), destination: slotInfo(ref.name, ref.idx, target) }])
-          apply = () => { ref.set(cur); state.cursor = target }
-          item = target
-        }
       }
-      const ok = await commit(req, apply)
-      if (!ok) throw new Error('Der Server hat den Klick abgelehnt')
-      return { item: itemInfo(item, -1, names()) }
+      const r = await clickRef(ref, button)
+      return { item: itemInfo(r.item, -1, names()) }
+    },
+    // ---------- Eigenes Inventar (wie bei Java im Dashboard) ----------
+    // Links-/Rechtsklick (slot -999 = außerhalb, wegwerfen)
+    ownClick (slot, button) {
+      return exclusive(async () => {
+        if (button !== 0 && button !== 1) throw new Error('Ungültiger Klick')
+        if (slot !== -999 && !ownRef(slot)) throw new Error('Diesen Platz gibt es bei Bedrock nicht')
+        if (slot === -999 && !state.cursor) throw new Error('Du hast gerade nichts auf der Maus')
+        await openOwn()
+        try {
+          const hadCursor = !!state.cursor
+          const r = await clickRef(slot === -999 ? null : ownRef(slot), button)
+          if (!hadCursor && state.cursor && slot >= 0) state.pickedFrom = slot
+          return { ok: true, item: itemInfo(r.item, slot, names()), cursor: itemInfo(state.cursor, -1, names()) }
+        } finally {
+          afterOwn()
+        }
+      }, 8000)
+    },
+    ownMove (from, to) {
+      return exclusive(async () => {
+        if (!ownRef(from) || !ownRef(to) || from === to) throw new Error('Ungültiger Platz')
+        if (!ownRef(from).get()) throw new Error('Auf diesem Platz liegt nichts')
+        await openOwn()
+        try {
+          await moveOwn(from, to)
+          return { ok: true }
+        } finally {
+          afterOwn()
+        }
+      })
+    },
+    // wie die Q-Taste: ein Item oder der ganze Stapel aus genau diesem Platz
+    ownDrop (slot, all) {
+      return exclusive(async () => {
+        const ref = ownRef(slot)
+        if (!ref) throw new Error('Ungültiger Platz')
+        if (!ref.get()) throw new Error('Auf diesem Platz liegt nichts')
+        await openOwn()
+        try {
+          if (state.cursor) await putBack()
+          const item = ref.get()
+          if (!item) throw new Error('Auf diesem Platz liegt nichts')
+          const count = all ? item.count : 1
+          const req = sendRequest([{ type_id: 'drop', count, source: slotInfo(ref.name, ref.idx, item), randomly: false }])
+          const ok = await commit(req, () => ref.set(withCount(item, item.count - count)))
+          if (!ok) throw new Error('Der Server hat das Droppen abgelehnt')
+          return { ok: true, item: itemInfo(item, slot, names()), count }
+        } finally {
+          afterOwn()
+        }
+      })
+    },
+    ownCursorBack () {
+      return exclusive(async () => {
+        const had = itemInfo(state.cursor, -1, names())
+        if (!state.cursor) return { ok: true, item: null }
+        await openOwn()
+        try {
+          await putBack()
+          return { ok: true, item: had }
+        } finally {
+          afterOwn()
+        }
+      }, 8000)
+    },
+    // Schnellleisten-Platz in die Hand nehmen (slot 36-44)
+    hold (slot) {
+      const i = slot - 36
+      if (!Number.isInteger(i) || i < 0 || i > 8) throw new Error('Nur Plätze der Schnellleiste')
+      const id = ownId()
+      if (id === null) throw new Error('Der Account ist noch nicht im Spiel')
+      client.queue('mob_equipment', { runtime_entity_id: id, item: plainItem(state.inv[i]), slot: i, selected_slot: i, window_id: 'inventory' })
+      state.quickBar = i
+      return { ok: true }
+    },
+    // Essen/Trinken: in die Hand nehmen (Schnellleiste: dorthin wechseln, sonst in den aktuellen
+    // Handplatz legen) und benutzen wie ein Rechtsklick - fertig isst der Java-Server
+    eat (slot) {
+      return exclusive(async () => {
+        const ref = ownRef(slot)
+        if (!ref) throw new Error('Ungültiger Platz')
+        const item = ref.get()
+        if (!item) throw new Error('Auf diesem Platz liegt nichts')
+        const info = itemInfo(item, slot, names())
+        if (!info || !info.edible) throw new Error('Das kann man nicht essen oder trinken')
+        if (!ALWAYS_EDIBLE.has(info.name) && typeof state.food === 'number' && state.food >= 20) {
+          throw new Error('Der Account ist satt – essen geht erst wieder mit Hunger')
+        }
+        if (slot === 45) throw new Error('Aus der Zweithand geht das hier nicht – erst in die Schnellleiste legen')
+        if (slot >= 36 && slot <= 44) {
+          if (state.quickBar !== slot - 36) view.hold(slot)
+        } else {
+          await openOwn()
+          try {
+            await moveOwn(slot, 36 + state.quickBar)
+          } finally {
+            if (state.cursor) await putBack().catch(() => {})
+            closeOwn()
+          }
+        }
+        const hb = state.quickBar
+        const held = state.inv[hb]
+        if (!held || !sameItem(held, item)) throw new Error('Das Item ist nicht in der Hand angekommen')
+        const pos = state.position
+        client.queue('inventory_transaction', {
+          transaction: {
+            legacy: { legacy_request_id: 0 },
+            transaction_type: 'item_use',
+            actions: [],
+            transaction_data: {
+              action_type: 'click_air',
+              trigger_type: 'player_input',
+              block_position: { x: 0, y: 0, z: 0 },
+              face: 255,
+              hotbar_slot: hb,
+              hand: 'main_hand',
+              held_item: plainItem(held),
+              player_pos: pos ? { x: pos.x, y: pos.y + EYE_HEIGHT, z: pos.z } : { x: 0, y: 0, z: 0 },
+              click_pos: { x: 0, y: 0, z: 0 },
+              block_runtime_id: 0,
+              client_prediction: 'success',
+              client_cooldown_state: 'off',
+            },
+          },
+        })
+        const done = await waitSlotChange(ownRef(36 + hb), held, EAT_WAIT_MS)
+        if (!done) throw new Error('Der Server hat das Essen nicht bestätigt')
+        return { ok: true, label: info.label }
+      }, 15000)
     },
     // Schließen wie im Spiel (Esc)
     windowClose () {

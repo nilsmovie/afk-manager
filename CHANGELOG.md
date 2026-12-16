@@ -1,5 +1,26 @@
 # Änderungen
 
+## Bedrock: Inventar bedienen wie bei Java, Position im Bewegungs-Widget (Dezember 2026)
+
+- Bedrock-Accounts lassen sich im Inventar wie Java-Accounts bedienen: Verschieben (auch Rüstung und
+  Zweithand), Droppen (1 / alle), Rechtsklick = Hälfte an die Maus, Ablegen, Zurücklegen, "In die
+  Hand" (`mob_equipment`), Essen/Trinken (`inventory_transaction` "item_use" in die Luft wie ein
+  Rechtsklick - fertig isst der Java-Server). Craften nicht.
+- Dafür öffnet der Account sein Inventar wie ein Spieler (`interact` "open_inventory", Geyser antwortet
+  mit `container_open` Nummer 0), klickt per `item_stack_request` (gleiche Technik wie bei den
+  Truhen-Menüs) und schließt es wieder. Mit Item an der Maus nach spätestens 15 s: Öffnet der Server
+  währenddessen ein Menü, schließt Geyser das Inventar mit einem Block-Trick und wartet auf die
+  Bestätigung - sonst würde das Menü hängen.
+- `inventory_transaction`: minecraft-data schreibt vor `legacy_transactions` ein Ja/Nein-Byte, das es
+  im echten Protokoll nicht gibt (Geyser würde den Rest falsch lesen). `bedrockTuning.fixOutgoingPackets`
+  berichtigt dieses Paket nach dem Kodieren und sendet es roh (im Bedrock-Thread und im Haupt-Thread).
+- Position und Dimension für Bedrock aus `move_player` (nur der eigene Spieler, Augen- auf Fußhöhe:
+  y − 1,62) und `change_dimension`/`start_game`. Der Paketfilter liest bei `move_player` nur die
+  Spieler-Nummer und verwirft fremde Bewegungen ungelesen (die kommen bei vielen Spielern sehr oft).
+- Dashboard: Bedrock-Accounts auch in der Auswahl bei "Bewegung" - dort nur die Position, ohne
+  Steuerknöpfe; Chat, Bewegung und Inventar wählen jetzt immer denselben Account.
+- Neues Szenario 60 (57 ok); 58, 19, 27 angepasst.
+
 ## Gleiche Account-Auswahl in Chat, Bewegung und Inventar (Dezember 2026)
 
 - Wer im Chat, bei der Bewegung oder beim Inventar einen Account wählt, hat ihn auch in den anderen
