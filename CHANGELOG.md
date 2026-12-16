@@ -1,5 +1,13 @@
 # Änderungen
 
+## Fix: Gebaute Item-Bilder (Köpfe, Truhen, Betten …) fehlten zeitweise (Dezember 2026)
+
+- `ingame.iconState` prüft `icons.json` alle 30 s. War die Datei unverändert, wurde die schon gelesene
+  Zuordnung noch einmal nach `.items` durchsucht - bei jedem zweiten Prüfen war sie dadurch leer. Bilder
+  aus `made/` (Steve-Kopf, Truhen, Betten, Pfeile …), nach denen in so einer Phase zum ersten Mal gefragt
+  wurde, galten bis zum nächsten Neustart als "fehlt". Betraf Java und Bedrock.
+- Szenario 29 prüft jetzt auch nach 30 und 60 s (25 ok; schlägt mit dem alten Code fehl).
+
 ## Bedrock: Köpfe als Steve statt ▪️ (Dezember 2026)
 
 - Altes Bedrock-Item `skull` (Art in der Zusatznummer: 0 Skelett … 3 Spieler … 6 Piglin) wird zum
