@@ -691,6 +691,12 @@ Login-Code funktioniert nicht / "device_code has already been used"
    riesige pm2-Logs (pm2 flush) oder core.*-Dateien im Projektordner
    (rm core.*). Siehe Abschnitt 8 für die dauerhafte Lösung.
 
+Warnung "install scripts not yet covered by allowScripts" (raknet-native)
+   Neuere npm-Versionen (ab npm 11) fragen nach, bevor Pakete beim Installieren
+   eigene Skripte ausführen. raknet-native ist in package.json unter
+   "allowScripts" freigegeben - die Warnung kommt nur noch mit einer älteren
+   package.json und ist dann harmlos (npm 11 führt das Skript trotzdem aus).
+
 npm install bricht ab (raknet-native)
    Das gehört zur Bedrock-Unterstützung und braucht Build-Werkzeuge.
    Linux/Raspberry Pi:   sudo apt install -y build-essential cmake

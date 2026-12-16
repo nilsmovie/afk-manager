@@ -1,5 +1,12 @@
 # Änderungen
 
+## npm: Bauskript von raknet-native freigegeben (Dezember 2026)
+
+- `package.json` bekommt `"allowScripts": { "raknet-native": true }`. npm 11 (bei Node 24 dabei) warnt sonst
+  bei jeder Installation, dass das Bauskript von raknet-native nicht freigegeben ist; künftige
+  npm-Versionen würden es ganz überspringen. Ältere npm-Versionen ignorieren das Feld.
+- Komplette Suite unter Node 24 geprüft (1810 ok, nur der bekannte Wackler in Szenario 46).
+
 ## Bedrock: Kartenbilder und echte Spielerköpfe (Dezember 2026)
 
 - Karten: Geyser schreibt die Nummer der Java-Karte als NBT `map_uuid` ins Bedrock-Item und schickt
