@@ -1,5 +1,12 @@
 # Änderungen
 
+## Gleiche Account-Auswahl in Chat, Bewegung und Inventar (Dezember 2026)
+
+- Wer im Chat, bei der Bewegung oder beim Inventar einen Java-Account wählt, hat ihn auch in den
+  anderen beiden gewählt (bisher nur Bewegung und Inventar). Der Chat folgt nur, wenn der Account
+  bzw. die Verbindung auf dem gerade gezeigten Chat-Server ist; Bedrock-Accounts bleiben in ihrem Feld.
+- Szenario 19 prüft die Kopplung (auch mit Verbindungen auf weiteren Servern).
+
 ## Bedrock: Truhen-Menüs, Leben und Hunger (Dezember 2026)
 
 - Fix: Schließt der Server ein Fenster (`container_close` mit `server=true`), schickt der Account jetzt
