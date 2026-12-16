@@ -307,7 +307,8 @@ Gut zu wissen:
    kurz wie ein Spieler und schließt es gleich wieder. Hängt ein Item an der
    Maus, schließt er es nach spätestens 15 Sekunden - sonst würde Geyser
    Menüs vom Server so lange zurückhalten; das Item legt der Server dann
-   zurück ins Inventar. Essen dauert wie im Spiel etwa 1,5 Sekunden.
+   zurück ins Inventar (ist kein Platz frei, fällt es wie im Spiel auf den
+   Boden). Essen dauert wie im Spiel etwa 1,5 Sekunden.
    Droppen und Klicks stehen im Protokoll.
    Menüs von Plugins (z.B. /shop) und Kisten: Geht im Spiel so ein Fenster
    auf, zeigt das Inventar-Widget es wie bei Java - oben der Inhalt mit
