@@ -4368,7 +4368,6 @@ function connectBedrockClient(username, acc, route) {
       });
     } else {
       client = bedrockProtocol.createClient({ ...clientOptions, onMsaCode });
-      bedrockTuning.fixOutgoingPackets(client);
       if (useNethernet) nnhttp.attach(client, { ...attachOptions, onStep });
     }
   } catch (e) {

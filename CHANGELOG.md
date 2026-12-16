@@ -1,5 +1,13 @@
 # Änderungen
 
+## Fix: Bedrock-Account wurde beim Essen gekickt (Dezember 2026)
+
+- Die "Berichtigung" von `inventory_transaction` (Ja/Nein-Byte vor `legacy_transactions` entfernen) war
+  falsch: Seit Bedrock 1.26.40 gehört das Byte ins Protokoll (gophertunnel schreibt es genauso, die
+  Protokolldaten von minecraft-data auch). Ohne das Byte las Geyser das Paket falsch und warf den Account
+  raus. `bedrockTuning.fixOutgoingPackets`/`fixTransactionBuffer` sind wieder entfernt, das Paket geht
+  wie alle anderen über bedrock-protocol.
+
 ## Bedrock: Inventar bedienen wie bei Java, Position im Bewegungs-Widget (Dezember 2026)
 
 - Bedrock-Accounts lassen sich im Inventar wie Java-Accounts bedienen: Verschieben (auch Rüstung und
@@ -11,9 +19,7 @@
   Truhen-Menüs) und schließt es wieder. Mit Item an der Maus nach spätestens 15 s: Öffnet der Server
   währenddessen ein Menü, schließt Geyser das Inventar mit einem Block-Trick und wartet auf die
   Bestätigung - sonst würde das Menü hängen.
-- `inventory_transaction`: minecraft-data schreibt vor `legacy_transactions` ein Ja/Nein-Byte, das es
-  im echten Protokoll nicht gibt (Geyser würde den Rest falsch lesen). `bedrockTuning.fixOutgoingPackets`
-  berichtigt dieses Paket nach dem Kodieren und sendet es roh (im Bedrock-Thread und im Haupt-Thread).
+- (`inventory_transaction` wurde hier zuerst nachträglich verändert - das war falsch, siehe Fix oben.)
 - Position und Dimension für Bedrock aus `move_player` (nur der eigene Spieler, Augen- auf Fußhöhe:
   y − 1,62) und `change_dimension`/`start_game`. Der Paketfilter liest bei `move_player` nur die
   Spieler-Nummer und verwirft fremde Bewegungen ungelesen (die kommen bei vielen Spielern sehr oft).
