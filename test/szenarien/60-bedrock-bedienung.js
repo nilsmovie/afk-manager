@@ -43,16 +43,8 @@ module.exports = {
     t.chk('Filter: Bewegungen anderer Spieler ungelesen verworfen (vor start_game alles lesen)', gelesen.length === 2 && counters.dropped === 2, { gelesen, counters })
     const tx = (lid, lt) => ({ transaction: { legacy: { legacy_request_id: lid, ...(lt ? { legacy_transactions: lt } : {}) }, transaction_type: 'item_use', actions: [], transaction_data: { action_type: 'click_air', trigger_type: 'player_input', block_position: { x: 0, y: 0, z: 0 }, face: 255, hotbar_slot: 2, hand: 'main_hand', held_item: LUFT, player_pos: { x: 0, y: 0, z: 0 }, click_pos: { x: 0, y: 0, z: 0 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
     const roh = ser.createPacketBuffer({ name: 'inventory_transaction', params: tx(0) })
-    const fix = tuning.fixTransactionBuffer(roh)
-    t.chk('inventory_transaction: ohne das falsche Ja/Nein-Byte (wie das echte Protokoll)', fix.length === roh.length - 1 && fix[1] === 0x00 && fix[2] === 0x02, fix.toString('hex').slice(0, 12))
-    const roh2 = ser.createPacketBuffer({ name: 'inventory_transaction', params: tx(-2, [{ container_id: 28, changed_slots: [{ slot_id: 3 }] }]) })
-    const fix2 = tuning.fixTransactionBuffer(roh2)
-    t.chk('inventory_transaction: mit Liste -> Liste direkt hinter der Nummer', fix2.toString('hex').startsWith('1e03011c010302'), fix2.toString('hex').slice(0, 16))
-    const gesendet = []
-    const fake = { serializer: ser, queue: (n, p) => gesendet.push(['q', n]), write: (n, p) => gesendet.push(['w', n]), sendBuffer: (b, now) => gesendet.push(['raw', b.length, now]) }
-    tuning.fixOutgoingPackets(fake)
-    fake.queue('inventory_transaction', tx(0)); fake.queue('text', {}); fake.write('inventory_transaction', tx(0))
-    t.chk('Senden: nur inventory_transaction roh und berichtigt, der Rest normal', JSON.stringify(gesendet) === JSON.stringify([['raw', roh.length - 1, false], ['q', 'text'], ['raw', roh.length - 1, true]]), gesendet)
+    t.chk('inventory_transaction: mit Ja/Nein-Byte vor legacy_transactions (wie das Protokoll seit 1.26.40)', roh[1] === 0x00 && roh[2] === 0x00 && roh[3] === 0x02, roh.toString('hex').slice(0, 12))
+    t.chk('inventory_transaction wird nicht mehr nachträglich verändert', typeof tuning.fixOutgoingPackets === 'undefined' && typeof tuning.fixTransactionBuffer === 'undefined')
 
     // ---------- Test-Server antwortet wie Geyser ----------
     const geyser = { oeffnet: true, klicks: 'ok', isst: true }

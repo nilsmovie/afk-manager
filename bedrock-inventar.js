@@ -987,6 +987,8 @@ function track (client, opts = {}) {
         const held = state.inv[hb]
         if (!held || !sameItem(held, item)) throw new Error('Das Item ist nicht in der Hand angekommen')
         const pos = state.position
+        // (minecraft-data schreibt vor legacy_transactions ein Ja/Nein-Byte - das gehört so ins
+        // Protokoll, wie bei gophertunnel; ohne das Byte liest Geyser das Paket falsch und wirft raus)
         client.queue('inventory_transaction', {
           transaction: {
             legacy: { legacy_request_id: 0 },

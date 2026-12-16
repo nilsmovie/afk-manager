@@ -145,36 +145,6 @@ function installPacketFilter (client, { names, counters, quiet = false, onCount 
   return true
 }
 
-// inventory_transaction: minecraft-data beschreibt "legacy_transactions" als optional mit einem
-// Ja/Nein-Byte davor. Im echten Protokoll gibt es das Byte nicht - die Liste steht nur da, wenn
-// legacy_request_id nicht 0 ist. Mit dem Byte würde Geyser den Rest des Pakets falsch lesen.
-// Darum wird dieses eine Paket nach dem Kodieren berichtigt und roh gesendet.
-function fixTransactionBuffer (buf) {
-  const h = readVarint(buf, 0)
-  if (!h) return buf
-  const l = readVarint(buf, h.i)
-  if (!l || l.i >= buf.length) return buf
-  const legacyId = (l.v % 2 === 0 ? l.v / 2 : -(l.v + 1) / 2)
-  const flag = buf[l.i]
-  if (legacyId === 0) return flag === 0 ? Buffer.concat([buf.subarray(0, l.i), buf.subarray(l.i + 1)]) : buf
-  // nicht 0: das Byte "Liste da" (1) fällt weg; "keine Liste" (0) bleibt als leere Liste stehen
-  return flag === 1 ? Buffer.concat([buf.subarray(0, l.i), buf.subarray(l.i + 1)]) : buf
-}
-const FIX_OUTGOING = new Set(['inventory_transaction'])
-function fixOutgoingPackets (client) {
-  if (!client || client.__afkFixedOut || typeof client.queue !== 'function' || typeof client.sendBuffer !== 'function') return false
-  client.__afkFixedOut = true
-  const queue = client.queue.bind(client)
-  const write = typeof client.write === 'function' ? client.write.bind(client) : null
-  const raw = (name, params, immediate) => {
-    const buf = fixTransactionBuffer(client.serializer.createPacketBuffer({ name, params }))
-    client.sendBuffer(buf, immediate)
-  }
-  client.queue = (name, params) => (FIX_OUTGOING.has(name) && client.serializer ? raw(name, params, false) : queue(name, params))
-  if (write) client.write = (name, params) => (FIX_OUTGOING.has(name) && client.serializer ? raw(name, params, true) : write(name, params))
-  return true
-}
-
 // Ereignisse, die der Thread an den Haupt-Thread weiterreicht (Inventar, Fenster, Formulare,
 // Leben/Hunger - siehe bedrock-inventar.js), werden hier verkleinert bzw. aussortiert:
 // - item_registry: nur Name und Nummer (das NBT jedes Items ist gross und wird nicht gebraucht)
@@ -220,4 +190,4 @@ function slimEvent (name, data, ctx = {}) {
   return data
 }
 
-module.exports = { enableFastInflate, keepPacketNames, keepIds, installPacketFilter, fixOutgoingPackets, fixTransactionBuffer, slimEvent, DEFAULT_KEEP_PACKETS, REQUIRED_PACKETS }
+module.exports = { enableFastInflate, keepPacketNames, keepIds, installPacketFilter, slimEvent, DEFAULT_KEEP_PACKETS, REQUIRED_PACKETS }
