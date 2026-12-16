@@ -522,6 +522,12 @@ function track (client, opts = {}) {
   })
   on('container_close', (p) => {
     if (state.window && winNum(p.window_id) === state.window.id) { state.window = null; finishPending(true) }
+    // Schließt der Server das Fenster, bestätigt das echte Spiel das mit einem eigenen container_close.
+    // Geyser wartet darauf - ohne die Bestätigung öffnet es danach kein Fenster mehr.
+    // (Unser eigenes Schließen schickt Geyser mit server=false zurück - darauf nicht antworten.)
+    if (p.server === true) {
+      try { client.queue('container_close', { window_id: p.window_id, window_type: p.window_type || 'container', server: false }) } catch (_) {}
+    }
   })
   on('item_stack_response', (p) => {
     for (const r of Array.isArray(p.responses) ? p.responses : []) {
