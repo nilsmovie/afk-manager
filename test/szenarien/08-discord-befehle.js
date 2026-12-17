@@ -1,4 +1,4 @@
-// Discord-Befehle: !list, !start/!stop, !mc, !primary, !rename, !add, Rollenprüfung
+// Discord-Befehle: !list, !start/!stop, !mc, !primary, !rename (nur noch Hinweis), !add, Rollenprüfung
 module.exports = {
   name: 'Discord-Befehle',
   env: { DISCORD_ALLOWED_ROLE_IDS: 'MOD' },
@@ -32,18 +32,10 @@ module.exports = {
     await t.warte(500)
     t.chk('!primary', (await t.api('GET', '/api/chat-state')).data.primary === 'bravo' && /Chat-Quelle/.test(b.antworten[0]))
 
+    // Umbenennen macht der Manager jetzt selbst (siehe Szenario 13) - !rename gibt nur einen Hinweis
     b = t.discord.befehl('!rename bravo bravo2')
     await t.warte(500)
-    t.chk('!rename nur gestoppt', /zuerst stoppen/.test(b.antworten[0] || ''), b.antworten)
-    t.discord.befehl('!stop bravo')
-    await t.warte(500)
-    b = t.discord.befehl('!rename bravo bravo2')
-    await t.warte(500)
-    const acc = t.datei('accounts.json').find((a) => a.username === 'bravo2')
-    t.chk('!rename', acc && acc.authCacheId === 'bravo' && /umbenannt/.test(b.antworten[0]), t.datei('accounts.json'))
-    b = t.discord.befehl('!start bravo2')
-    t.chk('Umbenannter Account nutzt den alten Login-Cache', await t.warteBis(() => t.javaAlle('bravo').length === 3, 5000))
-    t.java('bravo').einloggen()
+    t.chk('!rename: Hinweis, nichts geändert', /nicht mehr nötig/.test(b.antworten[0] || '') && !t.datei('accounts.json').some((a) => a.username === 'bravo2'), b.antworten)
 
     b = t.discord.befehl('!add delta')
     t.chk('!add legt an und startet', await t.warteBis(() => t.java('delta'), 30000) && t.datei('accounts.json').some((a) => a.username === 'delta'))

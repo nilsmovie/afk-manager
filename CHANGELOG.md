@@ -1,5 +1,22 @@
 # Änderungen
 
+## Name automatisch übernehmen statt Umbenennen-Knopf (Dezember 2026)
+
+- Beim Login merkt sich der Manager den Namen, den Microsoft meldet (Java: Minecraft-Profil aus
+  `session.selectedProfile.name`, frisch von Mojang; Bedrock: Xbox-Gamertag aus `session`). Weicht er
+  vom Namen in der Liste ab, wird der Account 12 s nach dem Login (wenn die Warteschlange weiter ist)
+  kurz getrennt, mit `renameAccount` umbenannt (alle Verbindungen, Rechte, Statistik, Chat-Verlauf) und
+  über die Warteschlange neu gestartet – außer selbst gestoppten Verbindungen. Discord: "Alt heißt jetzt
+  Neu", Protokoll: "Account automatisch umbenannt" (Quelle System).
+- Java: Name genau übernehmen (auch Groß-/Kleinschreibung). Bedrock: `.` + Gamertag mit `_` statt
+  Leerzeichen (wie Floodgate); Unterschiede nur bei Groß-/Kleinschreibung oder Leerzeichen/_ zählen nicht.
+- Gibt es den neuen Namen schon als anderen Account (oder ist er ungültig): nicht umbenennen, einmal
+  warnen (Log, Discord, Protokoll).
+- Bedrock: neuer fester Schlüssel `bedrockCacheId` für den Login-Speicher (bisher der aktuelle Name –
+  nach einem Umbenennen war der Login weg). Bestehende Accounts bekommen ihren bisherigen Gamertag.
+- Entfernt: ✏️-Knopf, `POST /api/accounts/:name/rename`; `!rename` antwortet nur noch mit einem Hinweis.
+- Testhilfe: `angemeldet(name)` für Java und Bedrock. Szenarien 13 (32 ok), 16 und 08 umgestellt.
+
 ## Strikte Warteschlange, Kick-Meldung nur einmal pro Ausfall (Dezember 2026)
 
 - Ein gescheiterter Account behält seinen Platz in der Warteschlange, während er seine 60 s wartet –

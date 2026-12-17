@@ -1,6 +1,6 @@
 // Java auf mehreren Servern: Verbindung anlegen/entfernen, eigener Zielserver, Auto-Chat-Vorlage
 // und everJoined pro Verbindung, Kicks pro Server gesammelt, Rechte, Statistik, gemeinsamer
-// Microsoft-Login (nie zwei Logins für denselben Account gleichzeitig), Umbenennen, Neustart
+// Microsoft-Login (nie zwei Logins für denselben Account gleichzeitig), automatisches Umbenennen, Neustart
 module.exports = {
   name: 'Java auf mehreren Servern',
   phasen: 2,
@@ -138,16 +138,20 @@ module.exports = {
     t.chk('...in Listenreihenfolge, eine nach der anderen', bots('zwei.test', 'bravo').length === nZwei + 1)
     await t.api('POST', '/api/stop-all')
 
-    // Umbenennen: nur wenn alles gestoppt, Verbindungen ziehen mit
+    // Name bei Minecraft geändert (gemeldet über die lobby-Verbindung): alle Verbindungen ziehen mit,
+    // die laufende verbindet neu, die gestoppte auf dem Standardserver bleibt gestoppt
     await t.api('POST', '/api/start/alpha%40lobby')
     await t.warteBis(() => bots('lobby.test', 'alpha').length === 5, 60000)
+    const nStandard = bots('mc.test', 'alpha').length
+    bot('lobby.test', 'alpha').angemeldet('alpha2')
     bot('lobby.test', 'alpha').einloggen()
-    r = await t.api('POST', '/api/accounts/alpha/rename', { newUsername: 'alpha2' })
-    t.chk('Umbenennen verboten, solange eine Verbindung läuft', r.status === 400 && /allen Servern/.test(r.data.error), r.data)
-    await t.api('POST', '/api/stop/alpha%40lobby')
-    r = await t.api('POST', '/api/accounts/alpha/rename', { newUsername: 'alpha2' })
-    t.chk('Umbenennen', r.status === 200, r.data)
-    t.chk('Verbindung zieht mit', !!(await conn('alpha2', 'alpha2@lobby')) && t.datei('verbindungen.json').connections.some((c) => c.username === 'alpha2' && c.server === 'lobby'))
+    t.chk('Umbenannt, sobald der Login steht', await t.warteBis(async () => !!(await conn('alpha2', 'alpha2@lobby')), 30000), (await t.liste()).map((a) => a.username))
+    t.chk('Verbindung zieht mit', t.datei('verbindungen.json').connections.some((c) => c.username === 'alpha2' && c.server === 'lobby'))
+    t.chk('Laufende Verbindung verbindet neu', await t.warteBis(() => bots('lobby.test', 'alpha').length === 6, 30000))
+    bot('lobby.test', 'alpha').angemeldet('alpha2')
+    bot('lobby.test', 'alpha').einloggen()
+    t.chk('Gestoppte Verbindung bleibt gestoppt', bots('mc.test', 'alpha').length === nStandard && (await t.status('alpha2')) === 'gestoppt', await t.status('alpha2'))
+    t.chk('alpha2@lobby online', await t.warteBis(async () => ((await conn('alpha2', 'alpha2@lobby')) || {}).status === 'online', 5000), await conn('alpha2', 'alpha2@lobby'))
 
     // Entfernen
     r = await t.api('DELETE', '/api/accounts/bravo/connections/zwei', undefined, 'paul')
@@ -171,10 +175,8 @@ module.exports = {
     t.chk('Protokoll: Verbindung entfernt', e.some((x) => x.action === 'Verbindung entfernt' && x.target === 'bravo@zwei'))
     t.chk('Protokoll: Start einer Verbindung', e.some((x) => x.action === 'Gestartet' && x.target === 'bravo@zwei'))
 
-    // Für Phase 2: alpha2@lobby läuft wieder
-    await t.api('POST', '/api/start/alpha2%40lobby')
-    await t.warteBis(() => bots('lobby.test', 'alpha').length === 6, 60000)
-    bot('lobby.test', 'alpha').einloggen()
+    // Für Phase 2: alpha2@lobby läuft (seit dem Umbenennen)
+    t.chk('Für Phase 2: alpha2@lobby läuft', ((await conn('alpha2', 'alpha2@lobby')) || {}).status === 'online', await conn('alpha2', 'alpha2@lobby'))
     await t.warte(2000)
   },
 }

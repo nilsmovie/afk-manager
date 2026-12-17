@@ -2706,22 +2706,6 @@ async function addAutoChat(username) {
 async function deleteAutoChat(username, index) {
   await fetch('/api/accounts/' + encodeURIComponent(username) + '/autochat/' + index, { method: 'DELETE' });
 }
-async function renameAccountPrompt(username) {
-  const newName = await showPrompt(`Neuer Name für ${username}:`, username, {
-    title: 'Account umbenennen',
-    okLabel: 'Umbenennen',
-  });
-  if (!newName) return;
-  const trimmed = newName.trim();
-  if (!trimmed || trimmed === username) return;
-  const res = await fetch('/api/accounts/' + encodeURIComponent(username) + '/rename', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ newUsername: trimmed }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) showMessage(data.error || 'Fehler beim Umbenennen');
-}
 async function startAllAccounts() {
   await fetch('/api/start-all', { method: 'POST' });
 }
@@ -2951,7 +2935,6 @@ function renderAccounts(accounts) {
           <button class="small stop" onclick="stopAccount(${jsArg(acc.username)})">Stop</button>
         </div>
         ${canManage ? `<div class="btn-group">
-          <button class="icon-btn ghost" onclick="renameAccountPrompt(${jsArg(acc.username)})" title="Umbenennen">✏️</button>
           ${notifyBtn}
           <button class="icon-btn ghost" onclick="toggleAutoChat(${jsArg(acc.username)})" title="Auto-Chat bearbeiten">⚙️</button>
           <button class="icon-btn ghost" onclick="removeAccount(${jsArg(acc.username)})" title="Entfernen">✕</button>

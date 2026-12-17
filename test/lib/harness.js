@@ -308,7 +308,7 @@ class FakeJavaBot extends EventEmitter {
   spielerWeg (name) { const p = this.players[name]; if (!p) return; delete this.players[name]; this.emit('playerLeft', p) }
   code (data = {}) { this.opts.onMsaCode({ user_code: 'TESTCODE', verification_uri: 'https://www.microsoft.com/link', expires_in: 900, message: 'Code', ...data }) }
   // Microsoft-Login fertig (Code eingegeben), Server-Login steht noch aus
-  angemeldet () { this._client.emit('session', { selectedProfile: { name: this.username } }) }
+  angemeldet (name = this.username) { this._client.emit('session', { selectedProfile: { name } }) } // name: Name bei Minecraft
 }
 
 // ---------- Nachbau: Inventar ----------
@@ -412,7 +412,7 @@ class FakeBedrockClient extends EventEmitter {
   aufbauScheitert (code = 9) { this.schritt('webrtc-getrennt', { reason: `connecterror:${code}`, events: [] }); }
   code (data = {}) { if (this.cb.onMsaCode) this.cb.onMsaCode({ user_code: 'BEDROCKCODE', verification_uri: 'https://www.microsoft.com/link', expires_in: 900, ...data }) }
   // Xbox-Login fertig (Code eingegeben), Verbindung zum Server steht noch aus
-  angemeldet () { this.emit('session', { name: this.username }) }
+  angemeldet (name = this.username) { this.emit('session', { name }) } // name: Xbox-Gamertag
 }
 
 const fakeBedrockProtocol = {
