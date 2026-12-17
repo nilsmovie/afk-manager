@@ -131,6 +131,21 @@ Bedrock-Account:
    Der Punkt sagt dem Manager "Bedrock". Beim Login-Code das Microsoft-Konto
    nehmen, das zu diesem Xbox-Gamertag gehört.
 
+Name geändert? Musst du nichts tun:
+   Bei jedem Login meldet Microsoft den echten Namen (Java: Minecraft-Name,
+   Bedrock: Xbox-Gamertag). Weicht er vom Namen in der Liste ab, trennt der
+   Manager den Account kurz, sobald der Login steht, benennt ihn um und
+   verbindet ihn über die Warteschlange neu (ein paar Sekunden offline). Der
+   gespeicherte Login, die Online-Zeit, Auto-Chat und die Rechte der Benutzer
+   bleiben. In Discord kommt "Alt heißt jetzt Neu" - Befehle wie !start gehen
+   danach mit dem neuen Namen. Bedrock-Namen schreibt er wie im Spiel: Punkt
+   davor, Leerzeichen als _.
+   Auch ein beim Hinzufügen falsch geschriebener Name (z.B. andere Groß-/
+   Kleinschreibung) wird so beim ersten Login korrigiert.
+   Gibt es den neuen Namen schon als anderen Account in der Liste, benennt er
+   nicht um und warnt einmal in Discord (oft: Login-Code mit dem falschen
+   Microsoft-Konto bestätigt).
+
 Microsoft-Login (nur beim ersten Mal pro Account):
    1. Der Account startet, im Dashboard erscheint oben eine Box mit einem Code
       und einem Link (und eine Nachricht in Discord, falls eingerichtet).
@@ -156,7 +171,6 @@ Microsoft-Login (nur beim ersten Mal pro Account):
 Buttons pro Account:
    Start / Stop       Account starten / stoppen
    ★                  Diesen Account zur Chat-Quelle machen
-   ✏️                  Umbenennen (der gespeicherte Login bleibt erhalten)
    ⚙️                  Auto-Chat: Text oder Befehl plus Sekunden nach dem
                       Verbinden, wird nach jedem Reconnect automatisch gesendet
    🔔 / 🔕            Discord-Meldung "anderswo eingeloggt" an/aus (nur Java).
@@ -485,7 +499,7 @@ Oben rechts im Dashboard gibt es für Owner und Admins den Button "Verwaltung".
            ihnen Accounts zuweisen, Server anlegen (Abschnitt 5b). Admins und
            Owner kann er nicht ändern.
    User    Sieht und bedient nur die zugewiesenen Minecraft-Accounts: Start/Stop,
-           Chat und Steuerung. Kein Hinzufügen, Umbenennen oder Entfernen.
+           Chat und Steuerung. Kein Hinzufügen oder Entfernen.
 
 So kannst du Freunden Zugriff auf einzelne Accounts geben, ohne dass sie alles
 sehen.
@@ -500,7 +514,7 @@ Benutzers bedienen - auch ohne eine Rolle aus DISCORD_ALLOWED_ROLE_IDS:
    !mc Name Text               über einen eigenen Account schreiben
    !list                       Status-Übersicht nach unten holen
    Start-Knopf                 bei "anderswo eingeloggt" (nur eigene Accounts)
-Alles andere (!add, !rename, !primary und alles aus Erweiterungen) bleibt bei
+Alles andere (!add, !primary und alles aus Erweiterungen) bleibt bei
 den Rollen aus DISCORD_ALLOWED_ROLE_IDS. Sind mehrere Benutzer mit derselben
 Person/Rolle verknüpft, darf sie alle deren Accounts bedienen. Im Protokoll
 steht bei solchen Aktionen "als Dashboard-Nutzer „Name“". Wird ein Benutzer
@@ -582,7 +596,6 @@ b) Bot (für Befehle und Buttons):
       !stop Account | all       Account (oder alle, auf allen Servern) stoppen
       !list (oder !status)      holt die Status-Übersicht sofort nach unten
       !primary Account          Chat-Quelle festlegen
-      !rename Alt Neu           Account umbenennen
       !add Name                 Account hinzufügen
    Weitere Server: Account@kürzel bzw. Account@alle (siehe Abschnitt 5b).
 
@@ -953,7 +966,7 @@ Warum fliegen Accounts raus? (Log lesen)
 Protokoll: wer hat was gemacht (Webseite und Discord)
    Jede Aktion wird mit Uhrzeit festgehalten:
     - Webseite: Anmeldung (auch fehlgeschlagene), Abmeldung, Accounts anlegen,
-      löschen, umbenennen, starten, stoppen, Chat/Befehle, Stern, Glocke,
+      löschen, starten, stoppen, Chat/Befehle, Stern, Glocke,
       Auto-Chat, Benutzer anlegen/ändern/löschen, Passwortänderungen, Server
       und Verbindungen anlegen/ändern/entfernen (mit Server, z.B.
       "NilsMovie@lobby") - jeweils mit Benutzer, IP-Adresse und Gerät
@@ -961,6 +974,8 @@ Protokoll: wer hat was gemacht (Webseite und Discord)
     - Discord: alle !-Befehle, Start-Knöpfe, Chat über !mc - jeweils mit
       Discord-Name, Discord-ID und Kanal. Auch abgelehnte Versuche ohne
       Berechtigung.
+    - Manager selbst: automatisch umbenannt (Name bei Minecraft geändert)
+      bzw. übersprungen, weil der Name schon vergeben ist.
    Nachschauen (nur der Owner - Admins sehen das Protokoll nicht):
     - Dashboard -> Verwaltung -> "Protokoll" (Suche nach Name, Account, IP ...)
     - oder:  tail -n 50 ~/afk-manager/audit.log
@@ -970,7 +985,7 @@ Protokoll: wer hat was gemacht (Webseite und Discord)
    In Discord kommt standardmäßig NICHTS davon. Wer es doch will:
    AUDIT_DISCORD=1 in der .env - dann meldet der Manager sofort in Discord:
    Anmeldung von einer für den Benutzer neuen IP-Adresse, Account im Dashboard
-   angelegt/gelöscht/umbenannt, Benutzer angelegt/gelöscht/Passwort/Rolle geändert.
+   angelegt/gelöscht, Benutzer angelegt/gelöscht/Passwort/Rolle geändert.
 
 Aktive Anmeldungen und Passwort
    Dashboard -> Verwaltung -> "Aktive Anmeldungen" (nur für den Owner) zeigt jedes

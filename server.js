@@ -957,6 +957,12 @@ function loadAccounts() {
         // Microsoft-Zugangsdaten merkt. Bleibt beim Umbenennen unangetastet, damit man
         // sich nach einem Rename nicht neu per Microsoft anmelden muss.
         authCacheId: a.authCacheId || a.username,
+        // Bedrock: fester Schluessel fuer den Login-Speicher von bedrock-protocol (der Gamertag beim
+        // ersten Anlegen). Frueher war das der aktuelle Name - nach einem Umbenennen war der
+        // gespeicherte Login dann weg. Bestehende Accounts behalten ihren bisherigen Schluessel.
+        ...(isBedrockAccount(a.username)
+          ? { bedrockCacheId: typeof a.bedrockCacheId === 'string' && a.bedrockCacheId ? a.bedrockCacheId : a.username.slice(1) }
+          : {}),
         // Liste von Auto-Chat-Aktionen nach jedem Reconnect.
         // Format: [{ text: '/hide', delaySeconds: 60 }, ...]
         // Leer = keine automatischen Nachrichten.
@@ -989,6 +995,10 @@ function loadAccounts() {
 // Der echte Xbox-Gamertag hat keinen Punkt - der wird beim Auth-Flow ohne Punkt verwendet.
 function isBedrockAccount(username) {
   return typeof username === 'string' && username.startsWith('.');
+}
+// Schluessel fuer den Bedrock-Login-Speicher (siehe bedrockCacheId beim Laden)
+function bedrockCacheIdOf(acc) {
+  return (acc && acc.bedrockCacheId) || String((acc && acc.username) || '').replace(/^\./, '');
 }
 
 function saveAccounts() {
@@ -1518,11 +1528,6 @@ function isStoppedElsewhere(key) {
 function stopByUser(key) {
   stopBot(key);
   setUserStopped(key, true);
-}
-
-// Ist irgendeine Verbindung dieses Accounts gerade verbunden (oder mitten im Verbinden)?
-function accountConnected(username) {
-  return connKeysOfAccount(username).some((k) => bots[k] && (bots[k].bot || bots[k].pendingStart));
 }
 
 // Alle Verbindungen in der Reihenfolge der Account-Liste (oben nach unten)
@@ -3817,7 +3822,13 @@ function startBot(username) {
   }
   broadcastAccountList();
   // Microsoft-Login fertig (z.B. Code eingegeben) - der Login beim Server kommt erst danach
-  if (bot._client && typeof bot._client.on === 'function') bot._client.on('session', () => msaAuthDone(username, bot));
+  if (bot._client && typeof bot._client.on === 'function') {
+    bot._client.on('session', (session) => {
+      // Echter Minecraft-Name (frisch von Mojang) - siehe scheduleAutoRename
+      noteReportedName(username, bot, (session && session.selectedProfile && session.selectedProfile.name) || bot._client.username);
+      msaAuthDone(username, bot);
+    });
+  }
 
   bot.on('login', () => {
     if (bots[username]?.bot !== bot) return; // Event von einem bereits verworfenen alten Bot-Objekt
@@ -3826,6 +3837,7 @@ function startBot(username) {
     // Nach jedem Login baut mineflayer die Spielerliste neu auf (alle gelten kurz als "neu")
     bots[username].tabListSince = Date.now();
     markOnline(username);
+    scheduleAutoRename(username, bot); // Name bei Minecraft geaendert? -> gleich umbenennen
     // Erst wenn er KICK_REARM_MS am Stueck online bleibt, ist der naechste Kick wieder eine Meldung wert
     if (bots[username].kickRearmTimer) clearTimeout(bots[username].kickRearmTimer);
     bots[username].kickRearmTimer = setTimeout(() => {
@@ -4503,7 +4515,8 @@ function connectBedrockClient(username, acc, route) {
   const clientOptions = {
     host: target.host,
     port: target.bedrockPort,
-    username: xboxGamertag,
+    // Nur der Schluessel fuer den gespeicherten Login - den echten Namen liefert Xbox ('session')
+    username: bedrockCacheIdOf(acc),
     profilesFolder: bedrockCacheFolder,
     offline: BEDROCK_TEST_OFFLINE, // nur fuer die eigenen Tests (sonst immer false)
     ...(MC_BEDROCK_VERSION ? { version: MC_BEDROCK_VERSION } : {}),
@@ -4623,7 +4636,10 @@ function connectBedrockClient(username, acc, route) {
     : null;
   broadcastAccountList();
   // Xbox-/Microsoft-Login fertig (z.B. Code eingegeben) - die Verbindung zum Server kommt danach
-  client.on('session', () => msaAuthDone(username, client));
+  client.on('session', (profile) => {
+    noteReportedName(username, client, (profile && profile.name) || client.username); // Xbox-Gamertag
+    msaAuthDone(username, client);
+  });
 
   // Kleine Sichtweite auch fuer Bedrock: bedrock-protocol liest diesen Wert erst ~500 ms
   // nach dem Verbindungsaufbau (Paket "request_chunk_radius"), das Setzen hier kommt also
@@ -4653,6 +4669,7 @@ function connectBedrockClient(username, acc, route) {
     state.lastFailure = null;
     spawnedAt = Date.now();
     markOnline(username);
+    scheduleAutoRename(username, client); // Gamertag geaendert? -> gleich umbenennen
     broadcastAccountList();
     logChat(username, `--- eingeloggt (Bedrock, ${useNethernet ? `NetherNet${state.nnFamily ? ` ueber ${state.nnFamily}` : ''}` : 'RakNet'}) ---`);
     reconnectFailCount[username] = 0; // Erfolg -> Backoff-Zaehler zuruecksetzen
@@ -5207,6 +5224,7 @@ app.post('/api/accounts', requireManageRights, (req, res) => {
     everJoined: false,
     preferredChatSource: isFirstAccount,
     authCacheId: username,
+    ...(isBedrockAccount(username) ? { bedrockCacheId: username.slice(1) } : {}),
     notifyElsewhere: false, // Glocke bei neuen Accounts aus - im Dashboard einschaltbar
     autoChat: templateFor(DEFAULT_SERVER_ID),
     stopped: true, // im Dashboard angelegt, noch nicht gestartet -> bleibt aus, bis jemand startet
@@ -5219,7 +5237,7 @@ app.post('/api/accounts', requireManageRights, (req, res) => {
   res.json({ ok: true });
 });
 
-function renameAccount(oldUsername, newUsername) {
+function renameAccount(oldUsername, newUsername, why = '') {
   const acc = accounts.find((a) => a.username === oldUsername);
   if (!acc) return false;
 
@@ -5243,7 +5261,87 @@ function renameAccount(oldUsername, newUsername) {
 
   saveAccounts();
   broadcastAccountList();
-  logChat(newUsername, `--- Account umbenannt von ${oldUsername} zu ${newUsername} ---`);
+  logChat(newUsername, `--- Account umbenannt von ${oldUsername} zu ${newUsername}${why ? ` (${why})` : ''} ---`);
+  return true;
+}
+
+// ---------- Name automatisch uebernehmen ----------
+// Bei jedem Login meldet Microsoft den echten Namen (Java: Minecraft-Profil, frisch von Mojang;
+// Bedrock: Xbox-Gamertag). Weicht er vom Namen in der Liste ab, wurde er bei Minecraft geaendert:
+// Sobald der Login steht, wird der Account kurz getrennt, umbenannt und verbindet sich ueber die
+// Warteschlange neu. Der gespeicherte Microsoft-Login bleibt (fester Schluessel, siehe authCacheId
+// und bedrockCacheId). Einen Umbenennen-Knopf gibt es deshalb nicht mehr.
+const AUTO_RENAME_AFTER_MS = SEQUENTIAL_STEP_DELAY_MS + 2000; // erst wenn die Warteschlange weiter ist
+const autoRenameWarned = new Map(); // Account -> Name, fuer den schon gewarnt wurde (einmal pro Name)
+
+// Bedrock: so wie Geyser/Floodgate den Namen im Spiel zeigt (Punkt davor, Leerzeichen -> _)
+function listNameFor(accName, reported) {
+  if (typeof reported !== 'string' || !reported.trim()) return null;
+  const name = reported.trim();
+  return isBedrockAccount(accName) ? `.${name.replace(/ /g, '_')}` : name;
+}
+function sameListName(a, b, bedrock) {
+  if (!bedrock) return a === b; // Java-Namen gibt es nur einmal - auch Gross-/Kleinschreibung uebernehmen
+  // Bedrock: Leerzeichen/_ und Gross-/Kleinschreibung nicht auf die Goldwaage legen (frueher von Hand eingetragen)
+  const norm = (x) => String(x).toLowerCase().replace(/ /g, '_');
+  return norm(a) === norm(b);
+}
+function noteReportedName(username, conn, reported) {
+  const st = bots[username];
+  if (!st || st.bot !== conn) return;
+  st.reportedName = listNameFor(connUser(username), reported);
+}
+function scheduleAutoRename(username, conn) {
+  const st = bots[username];
+  if (!st || st.bot !== conn || !st.reportedName) return;
+  const accName = connUser(username);
+  const want = st.reportedName;
+  if (sameListName(accName, want, isBedrockAccount(accName))) return;
+  if (st.autoRenameTimer) clearTimeout(st.autoRenameTimer);
+  st.autoRenameTimer = setTimeout(() => {
+    st.autoRenameTimer = null;
+    // inzwischen getrennt (oder schon anders) -> beim naechsten Login wieder
+    if (bots[username] !== st || st.bot !== conn || st.status !== 'online') return;
+    autoRenameAccount(accName, want);
+  }, AUTO_RENAME_AFTER_MS);
+}
+function autoRenameAccount(oldName, newName) {
+  const acc = accounts.find((a) => a.username === oldName);
+  if (!acc) return false;
+  const taken = accounts.find((a) => a !== acc && a.username.toLowerCase() === newName.toLowerCase());
+  const problem = taken
+    ? `es gibt schon einen Account „${taken.username}“ in der Liste`
+    : accountNameProblem(newName) ? 'der Name enthält Zeichen, die hier nicht erlaubt sind' : null;
+  if (problem) {
+    if (autoRenameWarned.get(oldName) === newName) return false; // nur einmal melden
+    autoRenameWarned.set(oldName, newName);
+    const shown = newName.replace(/[^\w .#-]/g, '?').slice(0, 40); // kommt von aussen - nur harmlose Zeichen anzeigen
+    logChat(oldName, `--- heißt bei Minecraft jetzt ${shown}, wird aber nicht umbenannt: ${problem} ---`);
+    audit.write({ src: 'system', who: 'AFK Manager', action: 'Automatisches Umbenennen übersprungen', target: oldName, detail: `Name bei Minecraft: ${shown} – ${problem}` });
+    sendDiscordEmbed({
+      title: `⚠️ ${oldName} heißt bei Minecraft jetzt ${shown}`,
+      description: `Nicht umbenannt: ${problem}. Wurde der Login-Code vielleicht mit dem falschen Microsoft-Konto bestätigt?`,
+      color: DISCORD_COLOR_WARN,
+    });
+    return false;
+  }
+  // Alle Verbindungen dieses Accounts kurz trennen (nicht als "gestoppt" merken), umbenennen,
+  // danach wieder starten - ausser denen, die jemand selbst gestoppt hatte
+  const keys = connKeysOfAccount(oldName);
+  const restart = keys.filter((k) => { const cs = connSettings(k); return cs && !cs.stopped; });
+  keys.forEach((k) => {
+    const st = bots[k];
+    if ((st && (st.bot || st.pendingStart)) || pendingReconnectSet.has(k) || reconnectTimers[k] || currentlyProcessing === k) stopBot(k);
+  });
+  autoRenameWarned.delete(oldName);
+  renameAccount(oldName, newName, 'Name bei Minecraft geändert');
+  audit.write({ src: 'system', who: 'AFK Manager', action: 'Account automatisch umbenannt', target: oldName, detail: `neuer Name: ${newName} (bei Minecraft geändert)` });
+  sendDiscordEmbed({
+    title: `✏️ ${oldName} heißt jetzt ${newName}`,
+    description: 'Der Name wurde bei Minecraft geändert – der Account wurde automatisch umbenannt und verbindet sich gleich neu. Befehle wie `!start` gehen ab jetzt mit dem neuen Namen.',
+    color: DISCORD_COLOR_INFO,
+  });
+  restart.forEach((k) => requestBotStart(connKey(newName, connServerId(k))));
   return true;
 }
 
@@ -5521,33 +5619,6 @@ app.delete('/api/accounts/:username/connections/:server', requireManageRights, (
   res.json({ ok: true });
 });
 
-app.post('/api/accounts/:username/rename', requireManageRights, (req, res) => {
-  const { username } = req.params;
-  const { newUsername } = req.body || {};
-
-  if (!newUsername || typeof newUsername !== 'string' || !newUsername.trim()) {
-    return res.status(400).json({ error: 'Neuer Name fehlt' });
-  }
-  const renameProblem = accountNameProblem(newUsername);
-  if (renameProblem) return res.status(400).json({ error: renameProblem });
-  const trimmedNew = newUsername.trim();
-
-  const acc = accounts.find((a) => a.username === username);
-  if (!acc) return res.status(404).json({ error: 'Account nicht gefunden' });
-
-  if (accounts.some((a) => a.username.toLowerCase() === trimmedNew.toLowerCase() && a.username !== username)) {
-    return res.status(400).json({ error: 'Ein Account mit diesem Namen existiert schon' });
-  }
-  if (accountConnected(username)) {
-    return res.status(400).json({ error: 'Bitte den Account zuerst stoppen (auf allen Servern), bevor er umbenannt wird' });
-  }
-
-  renameAccount(username, trimmedNew);
-  auditWeb(req, 'Account umbenannt', username, `neuer Name: ${trimmedNew}`);
-  securityNotice(`✏️ Account **${username}** wurde im Dashboard von **${req.user.username}** in **${trimmedNew}** umbenannt`, loginClientIp(req), audit.deviceFromUA(req.headers['user-agent']));
-  res.json({ ok: true });
-});
-
 // Reihenfolge der Accounts (Liste, Discord-Übersicht und Reconnect: oben zuerst). Das Dashboard
 // schickt die ganze neue Liste - sie muss genau die vorhandenen Accounts enthalten.
 app.post('/api/accounts/order', requireManageRights, (req, res) => {
@@ -5581,7 +5652,7 @@ app.delete('/api/accounts/:username', requireManageRights, (req, res) => {
   keys.forEach((k) => stopBot(k));
   if (acc) {
     if (isBedrockAccount(username)) {
-      deleteBedrockCacheFiles(username);
+      deleteBedrockCacheFiles(bedrockCacheIdOf(acc));
     } else {
       deleteAuthCacheFiles(acc.authCacheId);
     }
@@ -6542,37 +6613,9 @@ if (DISCORD_BOT_TOKEN && DISCORD_CHANNEL_ID) {
     // Darf dieses Mitglied diesen Account bedienen?
     const mayUse = (accountName) => !link || link.names.has(connUser(accountName));
 
-    // ---------- !rename AlterName NeuerName ----------
-    const renameMatch = content.match(/^!rename\s+(\S+)\s+(\S+)$/i);
-    if (renameMatch) {
-      const oldName = renameMatch[1];
-      const newName = renameMatch[2];
-      const matchedAccount = accounts.find(
-        (a) => a.username.toLowerCase() === oldName.toLowerCase()
-      );
-      if (!matchedAccount) {
-        message.reply(
-          `❌ Unbekannter Account "${oldName}". Beispiel: \`!rename AlterName NeuerName\`\n` +
-          `Bekannte Accounts: ${accounts.map((a) => a.username).join(', ') || '(keine)'}`
-        ).catch(() => {});
-        return;
-      }
-      if (accounts.some((a) => a.username.toLowerCase() === newName.toLowerCase() && a.username !== matchedAccount.username)) {
-        message.reply(`❌ Ein Account namens "${newName}" existiert schon.`).catch(() => {});
-        return;
-      }
-      if (accountConnected(matchedAccount.username)) {
-        message.reply(`❌ Bitte "${matchedAccount.username}" zuerst stoppen (\`!stop ${matchedAccount.username}\`${connKeysOfAccount(matchedAccount.username).length > 1 ? ' – auf allen Servern' : ''}), bevor er umbenannt werden kann.`).catch(() => {});
-        return;
-      }
-      const renameProblem = accountNameProblem(newName);
-      if (renameProblem) {
-        message.reply(`❌ ${renameProblem}`).catch(() => {});
-        return;
-      }
-      auditDiscord(message.author, message.channel, 'Account umbenannt', matchedAccount.username, `neuer Name: ${newName}`);
-      renameAccount(matchedAccount.username, newName);
-      message.reply(`✅ **${oldName}** wurde in **${newName}** umbenannt.`).catch(() => {});
+    // ---------- !rename: gibt es nicht mehr (der Manager uebernimmt den Namen selbst) ----------
+    if (/^!rename(\s|$)/i.test(content)) {
+      message.reply('ℹ️ Umbenennen ist nicht mehr nötig: Wird der Name bei Minecraft geändert, übernimmt der Manager ihn beim nächsten Login automatisch.').catch(() => {});
       return;
     }
 
@@ -6655,6 +6698,7 @@ if (DISCORD_BOT_TOKEN && DISCORD_CHANNEL_ID) {
         everJoined: false,
         preferredChatSource: isFirstAccount,
         authCacheId: newUsername,
+        ...(isBedrockAccount(newUsername) ? { bedrockCacheId: newUsername.slice(1) } : {}),
         notifyElsewhere: false, // Glocke bei neuen Accounts aus - im Dashboard einschaltbar
         autoChat: templateFor(DEFAULT_SERVER_ID),
       });
