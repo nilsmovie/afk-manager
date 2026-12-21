@@ -1577,7 +1577,6 @@
 
         <div class="control-row">
           <button class="small" id="ctrlSneak">Schleichen</button>
-          <button class="small ghost" id="ctrlDismount">Absteigen</button>
           <button class="small" id="ctrlLeftclick">Linksklick</button>
           <button class="small" id="ctrlRightclick" title="Rechtsklick – gedrückt halten zum Essen, Trinken, Bogen spannen oder Schild heben">Rechtsklick</button>
         </div>
@@ -3458,12 +3457,6 @@ document.getElementById('ctrlSneak').addEventListener('click', () => {
   sendMove('sneak', sneakActive);
 });
 
-document.getElementById('ctrlDismount').addEventListener('click', async () => {
-  const username = getControlUsername();
-  if (!username) return;
-  await fetch('/api/control/' + encodeURIComponent(username) + '/dismount', { method: 'POST' });
-});
-
 document.getElementById('ctrlLeftclick').addEventListener('click', async () => {
   const username = getControlUsername();
   if (!username) return;
@@ -3858,10 +3851,10 @@ function renderInvSlots() {
 function renderVehicleHint() {
   if (invData.inBoat) {
     vehicleHint.hidden = false;
-    vehicleHint.textContent = '🛶 Im Boot: W/S fahren, A/D lenken – „Absteigen“ zum Aussteigen';
+    vehicleHint.textContent = '🛶 Im Boot: W/S fahren, A/D lenken – „Schleichen“ zum Aussteigen';
   } else if (invData.vehicle) {
     vehicleHint.hidden = false;
-    vehicleHint.textContent = `Sitzt auf: ${invData.vehicle} – lenken geht nur im Boot`;
+    vehicleHint.textContent = `Sitzt auf: ${invData.vehicle} – lenken geht nur im Boot, „Schleichen“ zum Absteigen`;
   } else {
     vehicleHint.hidden = true;
   }

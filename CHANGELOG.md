@@ -1,5 +1,16 @@
 # Änderungen
 
+## Bewegung: Aussteigen richtig erkennen, kein Absteigen-Knopf mehr (Dezember 2026)
+
+- mineflayer vergaß das Aussteigen: Neuere Server melden es mit `set_passengers` für das Fahrzeug ohne
+  den Bot (mineflayer erwartet "Fahrzeug -1"), und auf das Verschwinden des Fahrzeugs lauscht mineflayer
+  am falschen Objekt. Danach stand im Dashboard weiter "Im Boot", und W/A/S/D gingen an das (nicht mehr
+  vorhandene) Boot statt an die Beine. `ingame.trackVehicle` löscht `bot.vehicle` in diesen Fällen sowie
+  bei Respawn/Login und meldet `dismount`; der Boots-Fahrer vergisst dann seine gedrückten Tasten.
+- Knopf "Absteigen" und `POST /api/control/:name/dismount` entfernt: mineflayer schickt seit 1.21.2 dafür
+  "Springen", das Spiel steigt aber mit Schleichen aus – und Schleichen geht schon im Widget.
+- Szenario 27 prüft Aussteigen per `set_passengers`, verschwundenes Fahrzeug und Respawn.
+
 ## Name automatisch übernehmen statt Umbenennen-Knopf (Dezember 2026)
 
 - Beim Login merkt sich der Manager den Namen, den Microsoft meldet (Java: Minecraft-Profil aus

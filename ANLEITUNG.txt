@@ -257,7 +257,7 @@ Gut zu wissen:
    Servers erscheinen. Inventar und Formulare vom Server zeigt das Dashboard
    auch bei Bedrock (siehe "Bedrock-Accounts im Inventar" weiter unten).
  - Rechts im Dashboard: Live-Chat (über den gewählten Account schreiben),
-   "Bewegung" (Laufen, Springen, Schleichen, Klicks, Absteigen) und "Inventar".
+   "Bewegung" (Laufen, Springen, Schleichen, Klicks) und "Inventar".
    Wählst du in einem der drei einen Account, ist er in den anderen auch
    gewählt (im Chat nur, wenn der Account auf dem gerade gezeigten Chat-Server
    ist). Das gilt auch für Bedrock-Accounts ("Name (Bedrock)"): Die Bewegung
@@ -280,6 +280,7 @@ Gut zu wissen:
    lässt den Spieler die Bootsfahrt selbst berechnen; der Manager rechnet sie
    nach (Wasser, Eis, Land) und hält an Blöcken an. Server mit strengem
    Anti-Cheat können das trotzdem als Schummeln werten - dann lieber lassen.
+   Aussteigen (aus Boot, Lore, von Tieren) wie im Spiel mit "Schleichen".
  - Inventar: Rüstung, Zweithand, Inventar und Schnellleiste mit Anzahl,
    Haltbarkeit und Verzauberung. Klick auf ein Item wählt es aus (Details,
    "In die Hand", "1 droppen", "Alle droppen"), Klick auf einen anderen Platz

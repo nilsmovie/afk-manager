@@ -17,6 +17,39 @@ function isBoatEntity(e) {
   return !!(e && typeof e.name === 'string' && /boat|raft/i.test(e.name));
 }
 
+// mineflayer vergisst das Aussteigen: Neuere Server melden es mit set_passengers fuer das Fahrzeug,
+// in dem der Bot einfach nicht mehr vorkommt (mineflayer wartet auf "Fahrzeug -1"), und auf das
+// Verschwinden des Fahrzeugs lauscht mineflayer am falschen Objekt. Dann hielt der Manager den
+// Account nach dem Aussteigen (Schleichen) weiter fuer "im Boot", und W/A/S/D gingen ans Boot
+// statt an die Beine. Hier wird bot.vehicle in diesen Faellen selbst geloescht.
+function trackVehicle(bot) {
+  if (!bot || bot.__fahrzeugFix) return;
+  bot.__fahrzeugFix = true;
+  const clear = () => {
+    const v = bot.vehicle;
+    if (!v) return;
+    bot.vehicle = null;
+    try {
+      bot.emit('dismount', v);
+    } catch (e) {
+      // egal
+    }
+  };
+  const c = bot._client;
+  if (c && typeof c.on === 'function') {
+    c.on('set_passengers', (p) => {
+      const v = bot.vehicle;
+      if (!p || !v || !bot.entity) return;
+      const passengers = Array.isArray(p.passengers) ? p.passengers : [];
+      if (p.entityId === v.id && !passengers.includes(bot.entity.id)) clear();
+    });
+    // Tod, Dimensions- oder Serverwechsel: die Welt faengt neu an - sitzt er noch, meldet der Server das neu
+    c.on('respawn', clear);
+    c.on('login', clear);
+  }
+  if (typeof bot.on === 'function') bot.on('entityGone', (e) => { if (e && bot.vehicle === e) clear(); });
+}
+
 // mineflayer speichert den Blickwinkel im Bogenmass mit eigener Richtung, das Spiel in Grad
 const toNotchianYaw = (rad) => 180 - (rad * 180) / Math.PI;
 const fromNotchianYaw = (deg) => {
@@ -160,6 +193,13 @@ function createBoatDriver(bot, log = () => {}) {
     bot._client.on('vehicle_move', onServerMove);
   } catch (e) {
     // kein Client (Test) - egal
+  }
+  // Ausgestiegen: gedrueckte Tasten vergessen, nicht weiterfahren
+  if (typeof bot.on === 'function') {
+    bot.on('dismount', () => {
+      for (const k of Object.keys(input)) input[k] = false;
+      stop();
+    });
   }
 
   return {
@@ -839,6 +879,7 @@ module.exports = {
   inventoryClick,
   cursorBack,
   isBoatEntity,
+  trackVehicle,
   createBoatDriver,
   inventorySnapshot,
   moveItem,

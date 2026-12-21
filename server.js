@@ -3792,6 +3792,7 @@ function startBot(username) {
     // Boot fahren (Steuerung): rechnet die Bootsfahrt wie das Spiel und meldet die Position
     boat: ingame.createBoatDriver(bot, (m) => console.log(`[${username}] ${m}`)),
   };
+  ingame.trackVehicle(bot); // Aussteigen richtig mitbekommen (sonst "im Boot" obwohl ausgestiegen)
   ingame.trackWorldName(bot); // fuer die Anzeige "Welt: ..." in der Bewegung
 
   // Sicherheitsnetz pro Account: kommt nach JAVA_CONNECT_GUARD_MS kein Login (und ist kein Login-Code
@@ -6270,23 +6271,6 @@ app.post('/api/control/:username/leftclick', requireAccountAccess, (req, res) =>
     } else {
       res.json({ ok: true, target: null });
     }
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-app.post('/api/control/:username/dismount', requireAccountAccess, (req, res) => {
-  const { username } = req.params;
-  const botState = bots[username];
-  if (!botState || !botState.bot) {
-    return res.status(400).json({ error: 'Account ist nicht online' });
-  }
-  try {
-    if (botState.bot.vehicle) {
-      if (botState.boat) { botState.boat.release(); botState.boat.stop(); }
-      botState.bot.dismount();
-    }
-    res.json({ ok: true });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }

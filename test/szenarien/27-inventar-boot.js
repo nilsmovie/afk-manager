@@ -158,14 +158,40 @@ module.exports = {
     await t.api('POST', '/api/control/alpha/move', { direction: 'back', state: false })
     const last = fahrten()[fahrten().length - 1][1]
     t.chk('Korrektur vom Server übernommen', Math.abs(last.x - 10.5) < 0.5 && Math.abs(last.z - 1.5) < 0.5, last)
-    // Aussteigen
-    let ausgestiegen = false
-    b.dismount = () => { ausgestiegen = true; b.vehicle = null }
-    await t.api('POST', '/api/control/alpha/dismount')
-    t.chk('Absteigen', ausgestiegen)
+    // Aussteigen wie im Spiel mit Schleichen: der Server meldet das Boot ohne den Bot als Passagier.
+    // mineflayer selbst bekommt das nicht mit (bot.vehicle bliebe stehen) - der Manager schon.
+    b.entity.id = 5
+    await t.api('POST', '/api/control/alpha/move', { direction: 'forward', state: true }) // Taste noch gedrückt
+    r = await t.api('POST', '/api/control/alpha/move', { direction: 'sneak', state: true })
+    t.chk('Schleichen geht an die Beine (nicht ans Boot)', r.status === 200 && r.data.boat !== true && b.steuerung.some((x) => x[0] === 'sneak' && x[1] === true))
+    let abgestiegen = 0
+    b.on('dismount', () => abgestiegen++)
+    b._client.emit('set_passengers', { entityId: 99, passengers: [] }) // anderes Boot: egal
+    t.chk('Fremdes Fahrzeug ändert nichts', b.vehicle && b.vehicle.id === 77)
+    b._client.emit('set_passengers', { entityId: 77, passengers: [5] })
+    t.chk('Noch drin: bleibt im Boot', b.vehicle && b.vehicle.id === 77)
+    b._client.emit('set_passengers', { entityId: 77, passengers: [] })
+    t.chk('Ausgestiegen: nicht mehr im Boot', b.vehicle === null && abgestiegen === 1)
+    r = await t.api('GET', '/api/inventory/alpha')
+    t.chk('Inventar meldet: kein Fahrzeug', r.data.inBoat === false && r.data.vehicle === null, r.data.vehicle)
+    const nachAussteigen = fahrten().length
+    await t.warte(1000)
+    t.chk('Boot fährt nach dem Aussteigen nicht weiter', fahrten().length === nachAussteigen)
+    await t.api('POST', '/api/control/alpha/move', { direction: 'sneak', state: false })
     r = await t.api('POST', '/api/control/alpha/move', { direction: 'forward', state: true })
-    t.chk('Ohne Boot: normale Bewegung', r.data.boat !== true && b.steuerung.some((x) => x[0] === 'forward' && x[1] === true))
+    t.chk('Ohne Boot: W läuft normal', r.data.boat !== true && b.steuerung.some((x) => x[0] === 'forward' && x[1] === true))
     await t.api('POST', '/api/control/alpha/move', { direction: 'forward', state: false })
+    // Fahrzeug verschwindet (zerstört / außer Sicht) und Respawn
+    b.vehicle = { id: 78, name: 'minecart', position: { x: 0.5, y: 62, z: 0.5 } }
+    b.emit('entityGone', { id: 1 })
+    t.chk('Anderes Objekt weg: sitzt noch', b.vehicle && b.vehicle.id === 78)
+    b.emit('entityGone', b.vehicle)
+    t.chk('Fahrzeug weg: sitzt nicht mehr', b.vehicle === null && abgestiegen === 2)
+    b.vehicle = { id: 79, name: 'oak_boat', position: { x: 0.5, y: 62, z: 0.5 }, yaw: 0 }
+    b._client.emit('respawn', {})
+    t.chk('Respawn: sitzt nicht mehr', b.vehicle === null && abgestiegen === 3)
+    r = await t.api('POST', '/api/control/alpha/dismount')
+    t.chk('Kein Absteigen-Knopf mehr (Schleichen reicht)', r.status === 404, r.status)
 
     // ---------- Im Browser ----------
     let chromium
