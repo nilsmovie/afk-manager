@@ -90,6 +90,9 @@ module.exports = {
     r = await aktion({ seq: d.seq, button: 1, values: { name: 'Toni', agb: false, farbe: 'blau', menge: 3 } })
     const ant = antworten().pop()
     t.chk('Formular: Antwort an den Server', r.status === 200 && ant && ant[1].id === 'shop:formular', ant)
+    // Ein echter Server liest das Paket als Identifier + Länge + Tag - so wie minecraft-data es
+    // beschreibt (Ja/Nein-Byte + Tag), warf er den Account raus ("Failed to decode packet")
+    t.chk('Formular: Paket so, wie der Server es lesen kann', ant && ant[2] === 'roh' && !b.geschrieben.some((x) => x[0] === 'roh'), b.geschrieben.filter((x) => x[0] === 'roh'))
     t.chk('Formular: Inhalt wie im Spiel (Text, Byte, Text, Kommazahl, Zusatz)', ant && JSON.stringify(nbt.simplify(ant[1].nbt)) === JSON.stringify({ quelle: 'menue', name: 'Toni', agb: 0, farbe: 'blau', menge: 3 }) && ant[1].nbt.value.menge.type === 'float' && ant[1].nbt.value.agb.type === 'byte', ant && ant[1])
     r = await aktion({ seq: d.seq, button: 2 })
     t.chk('Spawn: Befehl (Schrägstrich nur einmal)', r.status === 200 && befehle().pop() === '/spawn')
@@ -117,7 +120,9 @@ module.exports = {
     t.chk('Registry: Dialog per Nummer', d && d.type === 'confirmation' && d.title.text === 'Regeln akzeptieren?' && d.buttons.map((x) => x.label.text).join() === 'Ja,Nein' && d.columns === 2, d)
     r = await aktion({ seq: d.seq, button: 0 })
     d = (await inv()).data.dialog
-    t.chk('Warten auf den Server', r.status === 200 && d && d.waiting === true && antworten().pop()[1].id === 'clash:regeln_ja')
+    const ohne = antworten()[antworten().length - 1]
+    t.chk('Warten auf den Server', r.status === 200 && d && d.waiting === true && ohne[1].id === 'clash:regeln_ja')
+    t.chk('Knopf ohne Nutzdaten: leerer Tag mit Länge (wie im Spiel)', ohne[2] === 'roh' && ohne[1].nbt === undefined, ohne)
     b.dialogWeg()
     t.chk('Server schließt den Dialog', (await inv()).data.dialog === null)
     b.dialogZeigen(0)

@@ -1,5 +1,15 @@
 # Änderungen
 
+## Dialoge: Antwort-Knöpfe kicken nicht mehr (Dezember 2026)
+
+- Knöpfe mit Antwort an den Server (`custom` / `dynamic/custom`) schickten `custom_click_action` so, wie
+  minecraft-data es beschreibt: Ja/Nein-Byte + Tag. Das Spiel erwartet aber Identifier, die Länge in Bytes
+  (VarInt) und den Tag (ohne Nutzdaten ein einzelnes TAG_End). Der Server konnte das Paket nicht lesen und
+  kickte den Account ("Failed to decode packet 'serverbound/minecraft:custom_click_action'") – auf jedem Server.
+- `dialoge.js` baut das Paket jetzt selbst (Paket-Nummer und Identifier von der Bibliothek, dann Länge + Tag)
+  und schickt es mit `writeRaw`. Beschreibt minecraft-data das Paket irgendwann anders, wird wieder normal gesendet.
+- Test-Client liest das Paket wie ein echter Server; Szenario 50 prüft beide Fälle (mit/ohne Nutzdaten).
+
 ## Bewegung: Aussteigen richtig erkennen, kein Absteigen-Knopf mehr (Dezember 2026)
 
 - mineflayer vergaß das Aussteigen: Neuere Server melden es mit `set_passengers` für das Fahrzeug ohne
