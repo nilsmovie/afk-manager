@@ -116,6 +116,49 @@ for (const lvl of ['log', 'warn', 'error']) {
 
 // ---------- Nachbau: mineflayer (Java) ----------
 const javaBots = []
+// Echter Serializer von minecraft-protocol (einmal gebaut, das dauert etwas) - fuer Pakete, die der
+// Manager selbst zusammensetzt und mit writeRaw schickt
+let testSerializer = null
+function javaSerializer () {
+  if (!testSerializer) {
+    const mc = require('minecraft-protocol')
+    testSerializer = mc.createSerializer({ state: 'play', isServer: false, version: mc.latestSupportedVersion || '1.21.11' })
+  }
+  return testSerializer
+}
+function leseVarint (buf, pos) {
+  let n = 0
+  let shift = 0
+  let b
+  do {
+    if (pos >= buf.length) throw new Error('VarInt abgeschnitten')
+    b = buf[pos++]
+    n |= (b & 0x7f) << shift
+    shift += 7
+  } while (b & 0x80)
+  return [n, pos]
+}
+// Liest custom_click_action so, wie das Spiel es tut: Identifier, Laenge (VarInt), Tag ohne Namen
+// (ein einzelnes TAG_End = keine Nutzdaten). Wirft, wenn ein echter Server das Paket ablehnen wuerde.
+function leseCustomClickWieDasSpiel (buf) {
+  const ser = javaSerializer()
+  const [erwartet] = leseVarint(ser.createPacketBuffer({ name: 'custom_click_action', params: { id: 'a:b' } }), 0)
+  let [paket, pos] = leseVarint(buf, 0)
+  if (paket !== erwartet) return null
+  let len
+  ;[len, pos] = leseVarint(buf, pos)
+  const id = buf.subarray(pos, pos + len).toString('utf8')
+  pos += len
+  ;[len, pos] = leseVarint(buf, pos)
+  if (len < 1 || len > 65536) throw new Error(`Länge ${len} ungültig`)
+  if (pos + len !== buf.length) throw new Error(`Länge ${len} passt nicht zum Rest (${buf.length - pos} Bytes)`)
+  const tag = buf.subarray(pos)
+  if (tag.length === 1 && tag[0] === 0) return { id }
+  const r = ser.proto.parsePacketBuffer('anonymousNbt', tag)
+  if (r.metadata.size !== tag.length) throw new Error('Tag kürzer als angegeben')
+  return { id, nbt: r.data }
+}
+
 class FakeJavaBot extends EventEmitter {
   constructor (opts) {
     super()
@@ -149,6 +192,13 @@ class FakeJavaBot extends EventEmitter {
     this.rezepte = FAKE_REZEPTE
     this.klicks = []
     this._client.write = (name, params) => this.geschrieben.push([name, params])
+    Object.defineProperty(this._client, 'serializer', { get: javaSerializer, configurable: true })
+    this._client.writeRaw = (buf) => {
+      let p = null
+      let fehler = null
+      try { p = leseCustomClickWieDasSpiel(buf) } catch (e) { fehler = e.message }
+      this.geschrieben.push(p ? ['custom_click_action', p, 'roh'] : ['roh', buf, fehler])
+    }
     this.paketeAngenommen = 0
     this._client.end = () => this.quit()
   }

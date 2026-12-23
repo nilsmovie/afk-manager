@@ -437,6 +437,52 @@ function checkCommand(cmd) {
 // ---------- Knopf ausfuehren ----------
 // sendCommand(cmd ohne "/") schickt einen Befehl ueber den Account. Ergebnis fuer das Dashboard:
 // { ok, did, label, title, detail?, copy?, suggest?, url? }
+// ---------- Antwort "custom_click_action" ----------
+// So erwartet das Spiel das Paket: Identifier, dann die Laenge in Bytes (VarInt) und darin der
+// Tag ohne Namen - ohne Nutzdaten ein einzelnes TAG_End (0x00). minecraft-data beschreibt es
+// dagegen als "Ja/Nein-Byte + Tag" ohne Laenge. So geschickt, konnte der Server das Paket nicht
+// lesen und warf den Account raus ("Failed to decode packet 'serverbound/minecraft:custom_click_action'").
+const WRONG_CUSTOM_CLICK = JSON.stringify(['container', [{ name: 'id', type: 'string' }, { name: 'nbt', type: ['option', 'anonymousNbt'] }]]);
+const MAX_CLICK_PAYLOAD = 65536; // laenger nimmt das Spiel nicht an
+
+function varint(n) {
+  const out = [];
+  let v = n >>> 0;
+  while (v > 0x7f) { out.push((v & 0x7f) | 0x80); v >>>= 7; }
+  out.push(v);
+  return Buffer.from(out);
+}
+
+function customClickDefinition(bot) {
+  const p = bot && bot.registry && bot.registry.protocol;
+  if (!p) return null;
+  const play = p.play && p.play.toServer && p.play.toServer.types;
+  const def = (play && (play.packet_custom_click_action || play.packet_common_custom_click_action)) ||
+    (p.types && p.types.packet_common_custom_click_action);
+  return def ? JSON.stringify(def) : null;
+}
+
+function writeCustomClick(bot, id, payload) {
+  const c = bot._client;
+  const def = customClickDefinition(bot);
+  if (def && def !== WRONG_CUSTOM_CLICK) {
+    // minecraft-data beschreibt das Paket inzwischen anders (vermutlich richtig) - dann normal senden
+    c.write('custom_click_action', payload ? { id, nbt: payload } : { id });
+    return;
+  }
+  const ser = c.serializer;
+  if (!ser || typeof ser.createPacketBuffer !== 'function' || !ser.proto || typeof c.writeRaw !== 'function') {
+    throw new Error('Diese Antwort kann der Account gerade nicht senden');
+  }
+  // Paket-Nummer und Identifier baut die Bibliothek; am Ende steht ihr "nein"-Byte (0x00) fuer
+  // "keine Nutzdaten" - das wird durch Laenge + Tag ersetzt
+  const head = ser.createPacketBuffer({ name: 'custom_click_action', params: { id } });
+  if (!head.length || head[head.length - 1] !== 0) throw new Error('Diese Antwort kann der Account gerade nicht senden');
+  const tag = payload ? ser.proto.createPacketBuffer('anonymousNbt', payload) : Buffer.from([0]);
+  if (tag.length > MAX_CLICK_PAYLOAD) throw new Error('Die Eingaben sind zu lang für den Server');
+  c.writeRaw(Buffer.concat([head.subarray(0, head.length - 1), varint(tag.length), tag]));
+}
+
 function dialogAction(bot, seq, index, values, { fmt, sendCommand } = {}) {
   const state = bot && bot.__afkDialogs;
   const cur = state && state.current;
@@ -474,7 +520,7 @@ function dialogAction(bot, seq, index, values, { fmt, sendCommand } = {}) {
     else payload = asPayload(readValues(p.inputs, values), tagOf(a, 'additions'));
     const c = bot._client;
     if (!c || c.state !== 'play') throw new Error('Account ist gerade nicht im Spiel');
-    c.write('custom_click_action', payload ? { id: fullId(id), nbt: payload } : { id: fullId(id) });
+    writeCustomClick(bot, fullId(id), payload);
     Object.assign(res, { did: 'custom', detail: fullId(id) });
   } else if (t === 'show_dialog') {
     const r = resolveDialog(state, tagOf(a, 'dialog'));
@@ -512,4 +558,4 @@ function dialogDismiss(bot, seq, fmt) {
   return { ok: true, wasOpen: true, title: cur.raw ? ((line(tagOf(cur.raw, 'title'), fmt, 60) || {}).text || '') : '' };
 }
 
-module.exports = { trackDialogs, dialogSnapshot, dialogAction, dialogDismiss, _parse: parse };
+module.exports = { trackDialogs, dialogSnapshot, dialogAction, dialogDismiss, _parse: parse, _writeCustomClick: writeCustomClick };
