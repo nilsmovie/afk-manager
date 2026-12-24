@@ -1,6 +1,7 @@
 // Popups im Chat (Hover-Text wie im Spiel): Text, Item, Spieler; Format bis 1.21.4 (hoverEvent)
 // und ab 1.21.5 (hover_event); ein Popup über mehrere farbige Teile; Sicherheit; Anzeige am
-// Computer (Maus) und am Handy (Antippen).
+// Computer (Maus) und am Handy (Antippen). Emojis in Javas Schreibweise (Schwert im Stats-Popup)
+// und Stellen, die beim Anklicken einen Befehl in die Eingabe legen (suggest_command).
 const path = require('path')
 module.exports = {
   name: 'Chat-Popups',
@@ -44,6 +45,28 @@ module.exports = {
     ] })
     // Sicherheit: HTML im Popup, kaputte Farbe, Popup im Popup wird nicht verschachtelt
     sag('böse', { text: 'böse', hoverEvent: { action: 'show_text', contents: { text: '<img src=x onerror=window.__xss=1>', color: 'red;background:url(x)', hoverEvent: { action: 'show_text', contents: 'innen' } } } })
+    // Schwert im Popup: als echtes Paket, der Text so geschrieben, wie Java es tut (jedes Emoji als
+    // zwei Hälften mit je 3 Bytes). Früher standen dort 6 kaputte Zeichen.
+    const mc = require(path.join(t.lauf, 'node_modules', 'minecraft-protocol'))
+    const nbt = require(path.join(t.lauf, 'node_modules', 'prismarine-nbt'))
+    const T = nbt.string
+    const paket = mc.createSerializer({ state: 'play', isServer: true, version: '1.21.11' }).createPacketBuffer({ name: 'system_chat', params: { isActionBar: false, content: nbt.comp({
+      text: T('Leonark: gg'),
+      hover_event: nbt.comp({ action: T('show_text'), value: nbt.comp({ text: T('@@@@@@ Kills: '), color: T('red'), extra: nbt.list(nbt.comp([{ text: T('16') }])) }) }),
+      click_event: nbt.comp({ action: T('suggest_command'), command: T('/msg .Leonark456 ') }),
+    }) } })
+    Buffer.from('eda0bdedb7a1', 'hex').copy(paket, paket.indexOf('@@@@@@')) // U+1F5E1 wie von Java
+    const gelesen = mc.createDeserializer({ state: 'play', isServer: false, version: '1.21.11' }).parsePacketBuffer(paket).data.params.content
+    const CM21 = require(path.join(t.lauf, 'node_modules', 'prismarine-chat'))('1.21.11')
+    bot.chatEmpfangen('Leonark: gg', CM21.fromNotch(gelesen))
+
+    // Klick legt einen Befehl in die Eingabe: altes und neues Format, Kinder erben ihn, andere Aktionen nicht
+    sag('[TPA] Bob möchte zu dir', { text: '', extra: [
+      { text: '[TPA] ', clickEvent: { action: 'suggest_command', value: '/tpaccept Bob' }, extra: [{ text: 'Bo', color: 'green' }, { text: 'b', color: 'aqua' }, { text: ' [Link]', clickEvent: { action: 'open_url', value: 'https://example.org' } }] },
+      { text: ' [Sofort]', color: 'red', clickEvent: { action: 'run_command', value: '/spawn' } },
+      { text: ' möchte zu dir' },
+    ] })
+    sag('Klickböse', { text: 'Klickböse', click_event: { action: 'suggest_command', command: '/say "><img src=x onerror=window.__xss=1>\n§c' + 'x'.repeat(400) } })
     // ohne Popup und ohne Farbe: keine Stücke (wie bisher)
     sag('schlicht', { text: 'schlicht' })
     await t.warte(3000)
@@ -79,6 +102,16 @@ module.exports = {
     const bh = boese && boese.segs && boese.segs[0].h
     t.chk('Sicherheit: Text bleibt Text, kaputte Farbe weg, kein Popup im Popup', bh && bh.segs[0].t.includes('<img') && bh.segs.every((x) => !x.c && x.h === undefined), bh)
     t.chk('Ohne Popup und Farbe: keine Stücke', !find(/^schlicht$/).segs)
+    const leo = find(/^Leonark: gg$/)
+    const leoText = leo && leo.segs && leo.segs[0].h && leo.segs[0].h.segs.map((x) => x.t).join('')
+    t.chk('Schwert im Popup richtig gelesen (Javas Schreibweise)', leoText === '\u{1F5E1} Kills: 16', leoText)
+    t.chk('Klick 1.21.5: Befehl für die Eingabe', leo && leo.segs[0].q === '/msg .Leonark456 ', leo && leo.segs)
+    const tpa = find(/^\[TPA\] Bob/)
+    const q = (txt) => { const x = tpa.segs.find((y) => y.t.includes(txt)); return x && (typeof x.q === 'number' ? tpa.segs[x.q].q : x.q) }
+    t.chk('Klick bis 1.21.4: Teil und Teile darin', q('[TPA]') === '/tpaccept Bob' && q('Bo') === '/tpaccept Bob' && tpa.segs.find((x) => x.t === 'b').q === 0, tpa.segs)
+    t.chk('Andere Klick-Aktionen (Link, Sofort-Befehl): nichts für die Eingabe', q('[Link]') === undefined && q('[Sofort]') === undefined && q('möchte') === undefined, tpa.segs)
+    const kb = find(/^Klickböse$/)
+    t.chk('Klick-Text: ohne Steuerzeichen und §, höchstens 256 Zeichen', kb.segs[0].q.length === 256 && !/[\n§]/.test(kb.segs[0].q), kb.segs)
 
     // ---------- Browser ----------
     let playwright
@@ -138,6 +171,37 @@ module.exports = {
     t.chk('Angeklickt: bleibt offen', !(await popup(p)).hidden && /gold und normal/.test((await popup(p)).text))
     await p.mouse.click(5, 5)
     t.chk('Klick woanders: zu', (await popup(p)).hidden)
+    // Klick auf eine Stelle mit Befehl: liegt in der Eingabe, abgeschickt wird nichts
+    const eingabe = (p) => p.evaluate(() => { const i = document.getElementById('chatInput'); return { wert: i.value, fokus: document.activeElement === i, ende: i.selectionStart === i.value.length } })
+    const befehlsStelle = async (p, txt) => (await p.evaluateHandle((x) => [...document.querySelectorAll('#chatlog .chat-cmd')].find((e) => e.textContent === x), txt)).asElement()
+    const gesendet = bot.gesendet.length
+    await p.fill('#chatInput', 'angefangen')
+    await (await befehlsStelle(p, 'b')).click()
+    let ein = await eingabe(p)
+    t.chk('Klick: Befehl steht in der Eingabe, Cursor am Ende', ein.wert === '/tpaccept Bob' && ein.fokus && ein.ende, ein)
+    await p.waitForTimeout(300)
+    t.chk('...und wird nicht von selbst abgeschickt', bot.gesendet.length === gesendet, bot.gesendet)
+    await p.keyboard.press('Enter')
+    t.chk('Enter schickt ihn ab', await t.warteBis(() => bot.gesendet.includes('/tpaccept Bob'), 20000), bot.gesendet)
+    await p.waitForFunction(() => document.getElementById('chatInput').value === '')
+    await (await befehlsStelle(p, 'Leonark: gg')).hover()
+    k = await popup(p)
+    t.chk('Name mit Popup und Klick: Popup beim Draufzeigen mit Schwert', !k.hidden && k.text === '\u{1F5E1} Kills: 16', k.text)
+    if (shot) await (await p.$('#chatHover')).screenshot({ path: `${shot}/chat-popup-schwert.png` })
+    await (await befehlsStelle(p, 'Leonark: gg')).click()
+    t.chk('...Klick legt den Befehl in die Eingabe (Leerzeichen am Ende bleibt)', (await eingabe(p)).wert === '/msg .Leonark456 ', await eingabe(p))
+    await p.fill('#chatInput', '')
+    await (await befehlsStelle(p, 'Klickböse')).click()
+    t.chk('Kein eingeschleustes HTML über den Klick-Text', (await eingabe(p)).wert.startsWith('/say "><img') && await p.evaluate(() => !window.__xss && !document.querySelector('#chatlog img')))
+    t.chk('Link und Sofort-Befehl sind nicht anklickbar', await p.evaluate(() => ![...document.querySelectorAll('#chatlog .chat-cmd')].some((e) => /Link|Sofort/.test(e.textContent))))
+    // Text markieren (zum Kopieren) ist kein Klick
+    await p.fill('#chatInput', 'bleibt')
+    const box = await (await befehlsStelle(p, 'Leonark: gg')).boundingBox()
+    await p.mouse.move(box.x + 2, box.y + box.height / 2)
+    await p.mouse.down()
+    await p.mouse.move(box.x + box.width - 4, box.y + box.height / 2, { steps: 4 })
+    await p.mouse.up()
+    t.chk('Text markieren ändert die Eingabe nicht', (await eingabe(p)).wert === 'bleibt', await eingabe(p))
     t.chk('Computer: keine JS-Fehler', p.fehler.length === 0, p.fehler)
     await ctx.close()
 
@@ -155,6 +219,14 @@ module.exports = {
     await (await stelle(p, 'Bob')).tap()
     await p.tap('h2')
     t.chk('Handy: woanders antippen schließt', (await popup(p)).hidden)
+    await (await befehlsStelle(p, 'Leonark: gg')).tap()
+    k = await popup(p)
+    t.chk('Handy: erstes Antippen zeigt Popup und Hinweis, Eingabe bleibt leer', /Kills: 16/.test(k.text) && /Nochmal antippen: \/msg \.Leonark456/.test(k.text) && (await eingabe(p)).wert === '', k.text)
+    if (shot) await p.screenshot({ path: `${shot}/chat-klick-handy.png` })
+    await (await befehlsStelle(p, 'Leonark: gg')).tap()
+    t.chk('Handy: zweites Antippen legt den Befehl in die Eingabe', (await eingabe(p)).wert === '/msg .Leonark456 ' && (await popup(p)).hidden, await eingabe(p))
+    await (await befehlsStelle(p, '[TPA] ')).tap()
+    t.chk('Handy: ohne Popup reicht einmal antippen', (await eingabe(p)).wert === '/tpaccept Bob', await eingabe(p))
     t.chk('Handy: keine JS-Fehler', p.fehler.length === 0, p.fehler)
     await ctx.close()
     await browser.close()

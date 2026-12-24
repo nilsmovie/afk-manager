@@ -156,6 +156,12 @@ function leseCustomClickWieDasSpiel (buf) {
   if (tag.length === 1 && tag[0] === 0) return { id }
   const r = ser.proto.parsePacketBuffer('anonymousNbt', tag)
   if (r.metadata.size !== tag.length) throw new Error('Tag kürzer als angegeben')
+  // Java liest Emojis nur als zwei Hälften mit je 3 Bytes - 4 Bytes (normales UTF-8) sind ein Kick
+  const texte = []
+  JSON.stringify(r.data, (k, v) => { if (typeof v === 'string') texte.push(v); return v })
+  for (const x of texte.flatMap((v) => v.match(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g) || [])) {
+    if (tag.includes(Buffer.from(x, 'utf8'))) throw new Error('Emoji nicht in Javas Schreibweise')
+  }
   return { id, nbt: r.data }
 }
 

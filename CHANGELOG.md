@@ -1,5 +1,20 @@
 # Änderungen
 
+## Chat: Emojis richtig lesen, Klick legt Befehl in die Eingabe (Dezember 2026)
+
+- Java schreibt Texte in NBT-Daten in "modified UTF-8": Emojis (z.B. das Schwert U+1F5E1) stehen dort als
+  zwei Hälften mit je 3 Bytes. prismarine-nbt liest normales UTF-8, daraus wurden 6 kaputte Zeichen.
+  Neu `java-text.js`: ersetzt beim Start den Text-Typ `shortString` von prismarine-nbt für Java-Verbindungen
+  (Bedrock bleibt unverändert) – gilt für Chat, Popups, Item-Namen, Dialoge usw.
+- Auch beim Schreiben: Ein Emoji in einem Dialog-Eingabefeld ging als 4 Bytes raus, die ein Java-Server
+  nicht lesen kann.
+- Symbole im Popup erscheinen in der Schriftfarbe wie im Spiel statt als buntes Emoji (`font-variant-emoji`).
+- Klick im Chat: `suggest_command` (`clickEvent` bis 1.21.4, `click_event` ab 1.21.5) legt den Text in die
+  Eingabe, abgeschickt wird nichts von selbst. Am Handy bei Stellen mit Popup erst beim zweiten Antippen.
+  Steuerzeichen und § werden entfernt, höchstens 256 Zeichen. `run_command` und Links bleiben ohne Funktion.
+- §-Hex-Farben im Text verlieren das Popup nicht mehr.
+- Szenario 56 (Schwert als echtes Paket, Klicks am Computer und Handy) und 50 (Emoji im Formular) erweitert.
+
 ## Dialoge: Antwort-Knöpfe kicken nicht mehr (Dezember 2026)
 
 - Knöpfe mit Antwort an den Server (`custom` / `dynamic/custom`) schickten `custom_click_action` so, wie

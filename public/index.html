@@ -807,6 +807,8 @@
   .chat-line { margin-bottom: 5px; }
   /* Stellen mit Popup (wie im Spiel beim Draufzeigen): gepunktet unterstrichen */
   .chat-hov { text-decoration-line: underline; text-decoration-style: dotted; text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: help; }
+  /* Stellen, die beim Anklicken einen Befehl in die Eingabe legen (auch mit Popup) */
+  .chat-cmd { text-decoration-line: underline; text-decoration-style: dotted; text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: pointer; }
   /* wie im Spiel: fast schwarzes Lila, Rahmen mit Verlauf von Lila nach Dunkellila, Schatten unter der Schrift */
   .chat-hover {
     position: fixed; z-index: 70; pointer-events: none;
@@ -820,6 +822,7 @@
     color: #fff; font-size: 14px; line-height: 1.6; letter-spacing: 0.01em;
     text-shadow: 0.1em 0.1em 0 rgba(0, 0, 0, 0.6);
     white-space: pre-wrap; word-break: break-word;
+    font-variant-emoji: text; /* Symbole in der Schriftfarbe wie im Spiel statt als buntes Emoji */
   }
   .chat-hover[hidden] { display: none; }
   .chat-hover .hv-head { display: flex; align-items: center; gap: 6px; font-weight: 600; }
@@ -827,6 +830,7 @@
   .chat-hover .hv-sub { color: #aaa; font-size: 12px; }
   .chat-hover .hv-lore { color: #aa00aa; }
   .chat-hover .hv-id { color: #555; font-size: 11.5px; margin-top: 2px; }
+  .chat-hover .hv-cmd { color: #aaa; font-size: 12px; margin-top: 4px; }
   .chat-user { color: var(--chat-time-color); opacity: 0.85; }
   .chat-off {
     color: var(--text-sub);
@@ -3196,11 +3200,21 @@ function chatTextHtml(msg) {
     const t = escapeHtml(x.t);
     // Popup: beim ersten Stück steht der Inhalt, weitere verweisen mit einer Zahl darauf
     const hv = typeof x.h === 'number' ? (msg.segs[x.h] && msg.segs[x.h].h) : x.h;
-    let hovAttr = '';
+    const cls = [];
+    let attrs = '';
     if (hv && typeof hv === 'object') {
       if (!refs.has(hv)) refs.set(hv, chatHoverRef(hv));
-      hovAttr = ` class="chat-hov" data-hov="${refs.get(hv)}"`;
+      cls.push('chat-hov');
+      attrs += ` data-hov="${refs.get(hv)}"`;
     }
+    // Klick: Befehl für die Eingabe (weitere Stücke verweisen genauso mit einer Zahl)
+    const cmd = typeof x.q === 'number' ? (msg.segs[x.q] && msg.segs[x.q].q) : x.q;
+    if (typeof cmd === 'string' && cmd) {
+      attrs += ` data-cmd="${escapeHtml(cmd)}"`;
+      if (!cls.length) attrs += ` title="${escapeHtml(`Klicken: ${cmd}`)}"`;
+      cls.push('chat-cmd');
+    }
+    const hovAttr = cls.length ? ` class="${cls.join(' ')}"${attrs}` : '';
     return css.length || hovAttr ? `<span${hovAttr}${css.length ? ` style="${css.join(';')}"` : ''}>${t}</span>` : t;
   }).join('');
 }
@@ -3254,7 +3268,8 @@ function showChatHover(el) {
   const h = chatHovers.get(Number(el.dataset.hov));
   const html = h ? chatHoverHtml(h) : '';
   if (!html) { hideChatHover(); return; }
-  chatHoverEl.innerHTML = html;
+  const cmdHint = touchInput() && el.dataset.cmd ? `<div class="hv-cmd">Nochmal antippen: ${escapeHtml(el.dataset.cmd)} in die Eingabe</div>` : '';
+  chatHoverEl.innerHTML = html + cmdHint;
   chatHoverEl.hidden = false;
   // unter das Stück, sonst darüber; nie aus dem Bild
   const r = el.getBoundingClientRect();
@@ -3278,7 +3293,27 @@ chatlogEl.addEventListener('mouseover', (e) => {
   else hideChatHover();
 });
 chatlogEl.addEventListener('mouseleave', () => { if (!chatHoverPinned) hideChatHover(); });
+// Befehl aus dem Chat in die Eingabe legen (wie im Spiel: ersetzt den Text, abschicken muss man selbst)
+function insertChatCommand(cmd) {
+  const input = document.getElementById('chatInput');
+  input.value = cmd;
+  clearTabState();
+  input.focus();
+  input.setSelectionRange(cmd.length, cmd.length);
+}
 chatlogEl.addEventListener('click', (e) => {
+  const cmdEl = e.target.closest('.chat-cmd');
+  if (cmdEl && chatlogEl.contains(cmdEl)) {
+    const touch = touchInput();
+    // Mit der Maus Text markiert (zum Kopieren): das war kein Klick auf den Befehl
+    if (!touch && String(window.getSelection() || '')) return;
+    // Handy: erst das Popup zeigen (Draufzeigen geht da nicht), beim zweiten Antippen der Befehl
+    if (!touch || !cmdEl.classList.contains('chat-hov') || chatHoverPinned === cmdEl) {
+      hideChatHover();
+      insertChatCommand(cmdEl.dataset.cmd);
+      return;
+    }
+  }
   const el = e.target.closest('.chat-hov');
   if (!el || !chatlogEl.contains(el)) return;
   if (chatHoverPinned === el) { hideChatHover(); return; }
