@@ -11,6 +11,7 @@ const net = require('net');
 const ingame = require('./ingame');
 const microsoftLogin = require('./microsoft-login');
 microsoftLogin.install(); // Microsoft-Login: Ablehnung sofort erkennen statt 15 Min. weiter zu fragen
+require('./java-text').install(); // Emojis in Java-Texten richtig lesen (sonst z.B. 6 Rauten statt Schwert)
 const v8 = require('v8');
 const { promisify } = require('util');
 const { monitorEventLoopDelay, performance } = require('perf_hooks');
@@ -3480,7 +3481,7 @@ function pushChatSeg(out, text, style) {
   const t = text.slice(0, CHAT_TEXT_MAX - out.total);
   out.total += t.length;
   const last = out.segs[out.segs.length - 1];
-  const same = last && last.c === style.c && !!last.b === !!style.b && !!last.i === !!style.i && !!last.u === !!style.u && !!last.s === !!style.s && last.h === style.h;
+  const same = last && last.c === style.c && !!last.b === !!style.b && !!last.i === !!style.i && !!last.u === !!style.u && !!last.s === !!style.s && last.h === style.h && last.q === style.q;
   if (same) { last.t += t; return; }
   if (out.segs.length >= CHAT_SEGMENTS_MAX) return;
   const seg = { t };
@@ -3490,6 +3491,7 @@ function pushChatSeg(out, text, style) {
   if (style.u) seg.u = 1;
   if (style.s) seg.s = 1;
   if (style.h !== undefined) seg.h = style.h; // Nummer des Popups (out.hovers)
+  if (style.q !== undefined) seg.q = style.q; // Klick: Text fuer die Eingabe
   out.segs.push(seg);
 }
 
@@ -3572,6 +3574,23 @@ function registerHover(out, node, lang) {
   return out.hovers.length - 1;
 }
 
+// ---------- Klick im Chat: Befehl in die Eingabe ----------
+// "suggest_command" legt im Spiel beim Anklicken einen Text in die Chat-Eingabe, abschicken muss
+// man ihn selbst. Bis 1.21.4 "clickEvent" ({ action, value }), ab 1.21.5 "click_event"
+// ({ action, command }). Andere Klick-Aktionen (Befehl sofort ausfuehren, Links) bleiben ohne Funktion.
+const CHAT_SUGGEST_MAX = 256; // so viel passt im Spiel in die Eingabe
+// undefined = der Teil hat keine eigene Klick-Aktion (dann gilt die vom Eltern-Teil),
+// null = eine andere Aktion (die vom Eltern-Teil gilt dann nicht)
+function clickSuggestion(node) {
+  const j = node && node.json && typeof node.json === 'object' ? node.json : node;
+  const c = j && (j.click_event || j.clickEvent);
+  if (!c || typeof c !== 'object' || typeof c.action !== 'string') return undefined;
+  if (c.action.replace(/^minecraft:/, '') !== 'suggest_command') return null;
+  const text = typeof c.command === 'string' ? c.command : c.value;
+  if (typeof text !== 'string') return null;
+  return text.replace(/[\u0000-\u001f\u007f§]/g, '').slice(0, CHAT_SUGGEST_MAX) || null;
+}
+
 // Text mit §-Codes (gelten bis zum Ende dieses Textteils, §r = zurueck zum Stil des Teils)
 function pushLegacyText(out, text, base) {
   let style = { ...base };
@@ -3584,9 +3603,9 @@ function pushLegacyText(out, text, base) {
       const bungee = text.slice(i + 2, i + 14);
       let next = null;
       let skip = 1;
-      if (code === '#' && /^[0-9a-fA-F]{6}$/.test(hex)) { next = { c: `#${hex.toUpperCase()}` }; skip = 7; }
-      else if (code === 'x' && /^(§[0-9a-fA-F]){6}$/.test(bungee)) { next = { c: `#${bungee.replace(/§/g, '').toUpperCase()}` }; skip = 13; }
-      else if (MC_COLOR_CODES[code]) next = { c: MC_COLOR_CODES[code], h: base.h }; // Farbe setzt Formate zurueck (das Popup bleibt)
+      if (code === '#' && /^[0-9a-fA-F]{6}$/.test(hex)) { next = { c: `#${hex.toUpperCase()}`, h: base.h, q: base.q }; skip = 7; }
+      else if (code === 'x' && /^(§[0-9a-fA-F]){6}$/.test(bungee)) { next = { c: `#${bungee.replace(/§/g, '').toUpperCase()}`, h: base.h, q: base.q }; skip = 13; }
+      else if (MC_COLOR_CODES[code]) next = { c: MC_COLOR_CODES[code], h: base.h, q: base.q }; // Farbe setzt Formate zurueck (Popup und Klick bleiben)
       else if (code === 'r') next = { ...base };
       else if (code === 'l') next = { ...style, b: true };
       else if (code === 'o') next = { ...style, i: true };
@@ -3627,6 +3646,7 @@ function walkChatNode(node, parent, out, lang, depth) {
     else if (node.color === 'reset') c = undefined;
   }
   const ownHover = registerHover(out, node, lang);
+  const ownClick = out.noHover ? undefined : clickSuggestion(node);
   const style = {
     c,
     b: chatFlag(node.bold, parent.b),
@@ -3634,6 +3654,7 @@ function walkChatNode(node, parent, out, lang, depth) {
     u: chatFlag(node.underlined, parent.u),
     s: chatFlag(node.strikethrough, parent.s),
     h: ownHover !== undefined ? ownHover : parent.h, // Popup gilt auch fuer die Teile darin
+    q: ownClick !== undefined ? ownClick || undefined : parent.q, // Klick genauso
   };
   if (typeof node.text === 'string' || typeof node.text === 'number') {
     pushLegacyText(out, String(node.text), style);
@@ -3684,7 +3705,15 @@ function chatSegments(jsonMsg, lang) {
       if (firstAt.has(seg.h)) seg.h = firstAt.get(seg.h);
       else { firstAt.set(seg.h, idx); seg.h = hv; }
     });
-    return out.segs.some((x) => x.c || x.b || x.i || x.u || x.s || x.h !== undefined) ? out.segs : null;
+    // Klick-Texte genauso: beim ersten Stueck der Text, danach nur noch dessen Nummer
+    const firstClick = new Map();
+    out.segs.forEach((seg, idx) => {
+      if (seg.q === undefined) return;
+      if (firstClick.has(seg.q)) seg.q = firstClick.get(seg.q);
+      else if (firstClick.size >= CHAT_HOVERS_MAX) delete seg.q;
+      else firstClick.set(seg.q, idx);
+    });
+    return out.segs.some((x) => x.c || x.b || x.i || x.u || x.s || x.h !== undefined || x.q !== undefined) ? out.segs : null;
   } catch (e) {
     return null;
   }

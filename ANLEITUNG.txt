@@ -268,10 +268,16 @@ Gut zu wissen:
    sind im Chat gepunktet unterstrichen. Mit der Maus draufzeigen bzw. am
    Handy antippen zeigt das Kästchen (nochmal antippen oder woanders tippen
    schließt es). Bei Items stehen Name, Beschreibung und Art drin, bei
-   Spielern Name und UUID. Klick-Aktionen aus dem Chat (z.B. "klicke für
-   /tpa") führt das Dashboard nicht aus. Symbole aus dem Ressourcenpaket des
+   Spielern Name und UUID. Symbole aus dem Ressourcenpaket des
    Servers (eigene Schrift) kann das Dashboard nicht zeigen - sie fehlen im
    Popup, der Text drumherum steht wie im Spiel.
+ - Klick im Chat: Stellen, die im Spiel beim Anklicken einen Befehl in die
+   Eingabe legen, tun das auch hier (Mauszeiger wird zur Hand). Der Befehl
+   ersetzt den Text in der Eingabe und wird erst mit Enter bzw. "Senden"
+   abgeschickt - über den Account, der unter dem Chat gewählt ist. Am Handy
+   zeigt das erste Antippen das Popup (falls es eins gibt), das zweite legt den
+   Befehl in die Eingabe. Knöpfe, die im Spiel einen Befehl sofort ausführen,
+   und Links aus dem Chat macht das Dashboard nicht.
  - Oben in der Bewegung steht, wo der Account gerade ist: Dimension (Oberwelt,
    Nether, Ende bzw. der Name einer eigenen Welt), Koordinaten wie mit F3 und
    die Blickrichtung. In Oberwelt/Nether steht die umgerechnete Stelle in der

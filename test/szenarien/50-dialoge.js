@@ -94,6 +94,9 @@ module.exports = {
     // beschreibt (Ja/Nein-Byte + Tag), warf er den Account raus ("Failed to decode packet")
     t.chk('Formular: Paket so, wie der Server es lesen kann', ant && ant[2] === 'roh' && !b.geschrieben.some((x) => x[0] === 'roh'), b.geschrieben.filter((x) => x[0] === 'roh'))
     t.chk('Formular: Inhalt wie im Spiel (Text, Byte, Text, Kommazahl, Zusatz)', ant && JSON.stringify(nbt.simplify(ant[1].nbt)) === JSON.stringify({ quelle: 'menue', name: 'Toni', agb: 0, farbe: 'blau', menge: 3 }) && ant[1].nbt.value.menge.type === 'float' && ant[1].nbt.value.agb.type === 'byte', ant && ant[1])
+    r = await aktion({ seq: d.seq, button: 1, values: { name: 'Toni \u{1F5E1}', agb: false, farbe: 'blau', menge: 3 } })
+    const emo = antworten().pop()
+    t.chk('Formular: Emoji in der Eingabe in Javas Schreibweise', r.status === 200 && emo && emo[2] === 'roh' && emo[1].nbt.value.name.value === 'Toni \u{1F5E1}' && !b.geschrieben.some((x) => x[0] === 'roh'), b.geschrieben.filter((x) => x[0] === 'roh'))
     r = await aktion({ seq: d.seq, button: 2 })
     t.chk('Spawn: Befehl (Schrägstrich nur einmal)', r.status === 200 && befehle().pop() === '/spawn')
     const n = befehle().length + antworten().length
