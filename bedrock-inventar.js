@@ -5,7 +5,8 @@
 // Plugins kommen als Bedrock-Formular (modal_form_request: ein kleiner JSON-Text mit Titel,
 // Knöpfen und Eingabefeldern). Diese Datei merkt sich beides pro Verbindung und liefert es in
 // derselben Form wie bei Java-Accounts (ingame.js / dialoge.js) - das Dashboard zeigt es mit
-// denselben Bausteinen an. Items lassen sich hier nur ansehen, nicht verschieben.
+// denselben Bausteinen an. Dazu kommen die Klicks mit dem Item in der Hand (benutzen, einsteigen,
+// angreifen) - welche Entity gemeint ist, weiß bedrock-bewegung.js.
 'use strict'
 
 const ingame = require('./ingame')
@@ -450,6 +451,12 @@ const OWN_OPEN_TIMEOUT_MS = 3000
 const OWN_IDLE_MS = 15000
 const EAT_WAIT_MS = 4500
 const EYE_HEIGHT = 1.62 // Bedrock zählt die Position der Augen, Java die der Füße
+const FAHRZEUG_NAMEN = {
+  boat: 'Boot', chest_boat: 'Truhenboot', minecart: 'Lore', horse: 'Pferd', donkey: 'Esel', mule: 'Maultier', skeleton_horse: 'Skelettpferd',
+  zombie_horse: 'Zombiepferd', pig: 'Schwein', strider: 'Schreiter', llama: 'Lama', trader_llama: 'Händlerlama', camel: 'Kamel', camel_husk: 'Kamelhusk',
+  happy_ghast: 'Fröhlicher Ghast', nautilus: 'Nautilus', zombie_nautilus: 'Zombie-Nautilus', unknown: 'Fahrzeug',
+}
+const vehicleLabel = (typ) => FAHRZEUG_NAMEN[typ] || String(typ || '').replace(/_/g, ' ').slice(0, 40)
 const DIMENSIONS = { 0: 'overworld', 1: 'nether', 2: 'end', overworld: 'overworld', nether: 'nether', end: 'end' }
 const JAVA_DIMENSION = { overworld: 'overworld', nether: 'the_nether', end: 'the_end' }
 const ALWAYS_EDIBLE = new Set(['potion', 'milk_bucket', 'honey_bottle', 'golden_apple', 'enchanted_golden_apple', 'chorus_fruit', 'suspicious_stew'])
@@ -490,6 +497,9 @@ function track (client, opts = {}) {
     seq: 0,
     position: null, // { x, y, z, yaw } - Füße wie bei Java
     dimension: null, // overworld / nether / end
+    vehicle: null, // worin/worauf der Account sitzt (Bedrock-Name, z.B. "boat")
+    holding: false, // Rechtsklick wird gerade gedrückt gehalten
+    sneaking: false,
     own: { open: false, waiter: null, timer: null }, // eigenes Inventar offen?
     pickedFrom: null, // woher das Item an der Maus kam (dorthin kommt es bevorzugt zurück)
   }
@@ -541,13 +551,16 @@ function track (client, opts = {}) {
   const real = (it) => (it && it.network_id ? it : null)
 
   on('start_game', (p) => { if (DIMENSIONS[p.dimension]) state.dimension = DIMENSIONS[p.dimension] })
-  on('move_player', (p) => {
-    const { x, y, z } = p.position || {}
+  const setPosition = ({ x, y, z }, bedrockYaw) => {
     // nach einem Dimensionswechsel steht Geyser kurz auf (0, 32767, 0)
     if (![x, y, z].every(Number.isFinite) || y > 30000) return
-    const yaw = Number.isFinite(p.yaw) ? Math.PI - (p.yaw * Math.PI) / 180 : null // wie mineflayer
+    const yaw = Number.isFinite(bedrockYaw) ? Math.PI - (bedrockYaw * Math.PI) / 180 : null // wie mineflayer
     state.position = { x, y: y - EYE_HEIGHT, z, yaw }
-  })
+  }
+  on('move_player', (p) => setPosition(p.position || {}, p.yaw))
+  // vom Account selbst ausgerechnet (Fallen, Rückstoß, Mitfahren - siehe bedrock-bewegung.js)
+  on('afk_position', (p) => setPosition(p, p.yaw))
+  on('afk_fahrzeug', (p) => { state.vehicle = p.typ || null })
   on('clientbound_map_item_data', (p) => {
     if (p && p.rgba && opts.onMap) opts.onMap(p)
   })
@@ -858,6 +871,28 @@ function track (client, opts = {}) {
     })
   }
 
+  const eyePos = () => (state.position ? { x: state.position.x, y: state.position.y + EYE_HEIGHT, z: state.position.z } : { x: 0, y: 0, z: 0 })
+  // Klicks mit dem Item in der Hand.
+  // (minecraft-data schreibt vor legacy_transactions ein Ja/Nein-Byte - das gehört so ins
+  // Protokoll, wie bei gophertunnel; ohne das Byte liest Geyser das Paket falsch und wirft raus)
+  const transaction = (type, data) => client.queue('inventory_transaction', {
+    transaction: { legacy: { legacy_request_id: 0 }, transaction_type: type, actions: [], transaction_data: data },
+  })
+  const useInAir = (hb, held) => transaction('item_use', {
+    action_type: 'click_air',
+    trigger_type: 'player_input',
+    block_position: { x: 0, y: 0, z: 0 },
+    face: 255,
+    hotbar_slot: hb,
+    hand: 'main_hand',
+    held_item: plainItem(held),
+    player_pos: eyePos(),
+    click_pos: { x: 0, y: 0, z: 0 },
+    block_runtime_id: 0,
+    client_prediction: 'success',
+    client_cooldown_state: 'off',
+  })
+
   const view = {
     state,
     hasInventory: () => state.seen,
@@ -876,8 +911,8 @@ function track (client, opts = {}) {
         windowOpen: !!state.window,
         window: view.windowSnapshot(),
         cursor: state.window ? null : itemInfo(state.cursor, -1, n),
-        vehicle: null,
-        inBoat: false,
+        vehicle: state.vehicle ? vehicleLabel(state.vehicle) : null,
+        inBoat: false, // fahren geht bei Bedrock nicht
         health: state.health,
         food: state.food,
         position: state.position ? {
@@ -887,6 +922,7 @@ function track (client, opts = {}) {
           yaw: state.position.yaw === null ? null : Math.round(state.position.yaw * 1000) / 1000,
         } : null,
         dimension: state.dimension ? { type: JAVA_DIMENSION[state.dimension], world: null } : null,
+        sneaking: state.sneaking,
         icons: ingame.iconsVersion(),
         bedrock: true,
         noCraft: true, // Craften geht bei Bedrock (noch) nicht
@@ -1036,34 +1072,41 @@ function track (client, opts = {}) {
         const hb = state.quickBar
         const held = state.inv[hb]
         if (!held || !sameItem(held, item)) throw new Error('Das Item ist nicht in der Hand angekommen')
-        const pos = state.position
-        // (minecraft-data schreibt vor legacy_transactions ein Ja/Nein-Byte - das gehört so ins
-        // Protokoll, wie bei gophertunnel; ohne das Byte liest Geyser das Paket falsch und wirft raus)
-        client.queue('inventory_transaction', {
-          transaction: {
-            legacy: { legacy_request_id: 0 },
-            transaction_type: 'item_use',
-            actions: [],
-            transaction_data: {
-              action_type: 'click_air',
-              trigger_type: 'player_input',
-              block_position: { x: 0, y: 0, z: 0 },
-              face: 255,
-              hotbar_slot: hb,
-              hand: 'main_hand',
-              held_item: plainItem(held),
-              player_pos: pos ? { x: pos.x, y: pos.y + EYE_HEIGHT, z: pos.z } : { x: 0, y: 0, z: 0 },
-              click_pos: { x: 0, y: 0, z: 0 },
-              block_runtime_id: 0,
-              client_prediction: 'success',
-              client_cooldown_state: 'off',
-            },
-          },
-        })
+        useInAir(hb, held)
         const done = await waitSlotChange(ownRef(36 + hb), held, EAT_WAIT_MS)
         if (!done) throw new Error('Der Server hat das Essen nicht bestätigt')
         return { ok: true, label: info.label }
       }, 15000)
+    },
+    // ---------- Klicks (Dashboard: Bewegung) ----------
+    // Rechtsklick in die Luft: Item in der Hand benutzen; hold = bis useRelease() gedrückt halten
+    useHeld (hold) {
+      const hb = state.quickBar
+      const held = state.inv[hb]
+      if (!held) return { used: false } // leere Hand: das Spiel schickt dann auch nichts
+      useInAir(hb, held)
+      state.holding = !!hold
+      const info = itemInfo(held, 36 + hb, names())
+      return { used: true, label: info ? info.label : '' }
+    },
+    // Losgelassen (Bogen schießt, Schild runter, Essen abgebrochen)
+    useRelease () {
+      if (!state.holding) return { released: false }
+      state.holding = false
+      transaction('item_release', { action_type: 'release', hotbar_slot: state.quickBar, held_item: plainItem(state.inv[state.quickBar]), head_pos: eyePos(), hand: 'main_hand' })
+      return { released: true }
+    },
+    // Rechts- ('interact') oder Linksklick ('attack') auf eine Entity; target kommt aus bedrock-bewegung.js
+    clickEntity (target, action) {
+      transaction('item_use_on_entity', {
+        entity_runtime_id: BigInt(target.id),
+        action_type: action,
+        hotbar_slot: state.quickBar,
+        hand: 'main_hand',
+        held_item: plainItem(state.inv[state.quickBar]),
+        player_pos: target.player,
+        click_pos: target.click,
+      })
     },
     // Schließen wie im Spiel (Esc)
     windowClose () {
@@ -1098,4 +1141,4 @@ function track (client, opts = {}) {
   return view
 }
 
-module.exports = { PACKETS, track, javaName, bedrockLine, itemInfo, parseForm, buildResponse, _formView: formView }
+module.exports = { PACKETS, track, vehicleLabel, javaName, bedrockLine, itemInfo, parseForm, buildResponse, _formView: formView }

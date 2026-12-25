@@ -18,6 +18,7 @@ if (cfg.fastInflate) tuning.enableFastInflate()
 const bedrock = require('bedrock-protocol')
 require('./microsoft-login').install() // Ablehnung durch Microsoft sofort melden (siehe dort)
 const nnhttp = require('./nethernet-http')
+const bewegungModul = require('./bedrock-bewegung')
 
 function post (msg) {
   try {
@@ -74,6 +75,18 @@ if (client) {
   if (cfg.keepPackets) {
     tuning.installPacketFilter(client, { names: cfg.keepPackets, counters, quiet: true })
   }
+  // Fallen, Rückstoß, Schleichen (nach dem Filter: liest die Bytes vor ihm). Die Blocktabelle
+  // schickt der Haupt-Thread, sobald er die Version kennt (siehe onInfo in server.js).
+  const bewegung = cfg.movement
+    ? bewegungModul.anbinden(client, {
+      log: (text) => post({ type: 'log', level: 'log', text: `[${cfg.label}] [Bedrock] ${text}` }),
+      melden: (was, data) => {
+        if (was === 'position') {
+          if ((cfg.forward || []).includes('move_player')) post({ type: 'event', name: 'afk_position', data })
+        } else post({ type: 'event', name: `afk_${was}`, data })
+      }
+    })
+    : null
 
   if (cfg.attach) {
     nnhttp.attach(client, {
@@ -105,7 +118,16 @@ if (client) {
   parentPort.on('message', (m) => {
     if (!m || ended) return
     try {
-      if (m.type === 'queue') client.queue(m.name, m.params)
+      if (m.type === 'befehl') {
+        let antwort
+        try {
+          if (!bewegung) throw new Error('Das ist für Bedrock-Accounts ausgeschaltet')
+          antwort = { ok: true, result: bewegung.befehl(m.was, m.args) }
+        } catch (e) {
+          antwort = { ok: false, error: errInfo(e) }
+        }
+        post({ type: 'antwort', nr: m.nr, ...antwort })
+      } else if (m.type === 'bloecke') { if (bewegung) bewegung.setzeTabelle(m.tabelle) } else if (m.type === 'queue') client.queue(m.name, m.params)
       else if (m.type === 'write') client.write(m.name, m.params)
       else if (m.type === 'disconnect') client.disconnect(m.reason)
       else if (m.type === 'close') { client.close(); end() }

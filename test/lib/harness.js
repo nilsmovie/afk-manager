@@ -449,6 +449,18 @@ class FakeBedrockClient extends EventEmitter {
     this._closed = false
   }
 
+  // Fallen/Schleichen/Klicks laufen im Thread (bedrock-bewegung.js) - hier nur, was der Haupt-Thread
+  // davon sieht. Der Test legt mit c.antworten = { fahrzeug: {...} } fest, was in der Nähe steht.
+  setzeBloecke (tabelle) { this.bloecke = tabelle }
+  async befehl (was, args) {
+    if (this._closed) throw new Error('Verbindung ist geschlossen')
+    this.befehle = this.befehle || []
+    this.befehle.push([was, args])
+    const a = (this.antworten || {})[was]
+    if (a instanceof Error) throw a
+    return a === undefined ? (was === 'schleichen' ? { schleicht: !!args.an, fahrzeug: false } : null) : a
+  }
+
   queue (name, params) { if (this._closed) throw new Error('Verbindung ist geschlossen'); this.pakete.push([name, params]) }
   write (name, params) { this.queue(name, params) }
   // Thread-Auslastung (nur der Thread-Client; vom Test mit c.auslastung = 0.97 gesetzt)

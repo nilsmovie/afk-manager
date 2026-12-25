@@ -39,6 +39,8 @@ try {
 // Puffer und erzeugt jede Menge Speichermuell - das Ergebnis ist mit kleinem Puffer identisch.
 // Abschalten (falls je noetig): MC_BEDROCK_FAST_INFLATE=0 in der .env
 const bedrockTuning = require('./bedrock-tuning');
+const bedrockBewegung = require('./bedrock-bewegung');
+const bedrockBloecke = require('./bedrock-bloecke');
 const MC_BEDROCK_FAST_INFLATE = !/^(0|false|nein|no|aus)$/i.test(process.env.MC_BEDROCK_FAST_INFLATE || '');
 if (bedrockProtocol && MC_BEDROCK_FAST_INFLATE) bedrockTuning.enableFastInflate();
 
@@ -149,8 +151,12 @@ const MC_BEDROCK_PACKET_FILTER = !/^(0|false|nein|no|aus)$/i.test(process.env.MC
 // Inventar und Formulare von Bedrock-Accounts im Dashboard (bedrock-inventar.js). Die Pakete
 // dafuer kommen selten (Einloggen, Inventar aendert sich, Formular geht auf). Aus: MC_BEDROCK_INVENTORY=0
 const MC_BEDROCK_INVENTORY = !/^(0|false|nein|no|aus)$/i.test(process.env.MC_BEDROCK_INVENTORY || '');
+// Fallen, Rueckstoss, Schleichen und Klicks von Bedrock-Accounts (bedrock-bewegung.js) - ohne das
+// bleiben sie nach einem Teleport in der Luft stehen. Aus: MC_BEDROCK_PHYSICS=0
+const MC_BEDROCK_PHYSICS = !/^(0|false|nein|no|aus)$/i.test(process.env.MC_BEDROCK_PHYSICS || '');
 const BEDROCK_KEEP_PACKETS = bedrockTuning.keepPacketNames(
-  [process.env.MC_BEDROCK_KEEP_PACKETS || '', ...(MC_BEDROCK_INVENTORY ? bedrockInventar.PACKETS : [])].filter(Boolean).join(','));
+  [process.env.MC_BEDROCK_KEEP_PACKETS || '', ...(MC_BEDROCK_INVENTORY ? bedrockInventar.PACKETS : []),
+    ...(MC_BEDROCK_PHYSICS ? bedrockBewegung.PAKETE : [])].filter(Boolean).join(','));
 const bedrockPacketTotals = { read: 0, dropped: 0 }; // alle Bedrock-Bots zusammen (fuer die Diagnose-Zeile)
 
 // Filter im Haupt-Thread (RakNet bzw. NetherNet ohne eigenen Thread) - Code in bedrock-tuning.js
@@ -4720,11 +4726,16 @@ function connectBedrockClient(username, acc, route) {
         keepPackets: MC_BEDROCK_PACKET_FILTER ? BEDROCK_KEEP_PACKETS : null,
         fastInflate: MC_BEDROCK_FAST_INFLATE,
         forward: MC_BEDROCK_INVENTORY ? bedrockInventar.PACKETS : [],
+        movement: MC_BEDROCK_PHYSICS,
       };
       if (typeof global.__afkBedrockCreated === 'function') global.__afkBedrockCreated(clientOptions); // Testhaken
       client = new BedrockThreadClient(cfg, {
         // Im Haupt-Thread einmal melden, ob der Filter fuer diese Version greift
-        onInfo: (opts) => { if (MC_BEDROCK_PACKET_FILTER && opts.version) bedrockTuning.keepIds(opts.version, BEDROCK_KEEP_PACKETS); },
+        onInfo: (opts) => {
+          if (MC_BEDROCK_PACKET_FILTER && opts.version) bedrockTuning.keepIds(opts.version, BEDROCK_KEEP_PACKETS);
+          // Welche Blocknummer ist welcher Block? Einmal gelesen, von allen Threads geteilt
+          if (MC_BEDROCK_PHYSICS && opts.version && client) client.setzeBloecke(bedrockBloecke.tabelle(opts.version));
+        },
         onMsaCode,
         onStep,
         onStats: (d) => {
@@ -4776,6 +4787,18 @@ function connectBedrockClient(username, acc, route) {
   // Lesefehler einzelner Pakete faengt bedrock-protocol selbst ab und meldet sie als 'error'
   // (siehe isSkippablePacketError unten) - mit dem Filter kommen die meisten gar nicht mehr vor.
   installBedrockPacketFilter(client, packetCounters);
+  // Fallen, Rueckstoss, Schleichen - mit eigenem Thread laeuft das dort (bedrock-worker.js)
+  if (MC_BEDROCK_PHYSICS && !useThread) {
+    const bewegung = bedrockBewegung.anbinden(client, {
+      log: (m) => console.log(`[${username}] [Bedrock] ${m}`),
+      melden: (was, daten) => client.emit(`afk_${was}`, daten),
+    });
+    if (bewegung) {
+      client.befehl = async (was, args) => bewegung.befehl(was, args);
+      // die Version steht hier manchmal erst nach dem Verbinden fest
+      client.once('start_game', () => bewegung.setzeTabelle(bedrockBloecke.tabelle(client.options && client.options.version)));
+    }
+  }
 
   let violationWarnings = 0;
   client.on('packet_violation_warning', (p) => {
@@ -6010,11 +6033,40 @@ app.get('/api/players/:username', requireAccountAccess, (req, res) => {
 // ---------- Ingame-Steuerung ----------
 const VALID_MOVE_DIRECTIONS = ['forward', 'back', 'left', 'right', 'jump', 'sneak', 'sprint'];
 
+// Bedrock-Accounts: Schleichen und Klicks (kein Laufen). Was gerade in der Naehe steht, weiss
+// bedrock-bewegung.js (im Thread des Accounts), das Item in der Hand bedrock-inventar.js.
+async function bedrockControl(req, res, fn, { needView = true } = {}) {
+  const st = bots[req.params.username];
+  if (!MC_BEDROCK_PHYSICS) return res.status(400).json({ error: 'Schleichen und Klicks sind für Bedrock-Accounts ausgeschaltet (MC_BEDROCK_PHYSICS=0)' });
+  if (!st || !st.bot || st.status !== 'online' || typeof st.bot.befehl !== 'function') {
+    return res.status(400).json({ error: 'Account ist nicht online' });
+  }
+  const view = st.bot.__afkView;
+  if (needView && !view) return res.status(400).json({ error: 'Klicks gehen nur mit der Inventar-Ansicht (MC_BEDROCK_INVENTORY=0)' });
+  try {
+    // nacheinander: ein "losgelassen" darf den Rechtsklick davor nicht überholen
+    const run = (st.bot.__afkControl || Promise.resolve()).then(() => fn(st.bot, view));
+    st.bot.__afkControl = run.catch(() => {});
+    res.json(await run);
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+}
+
 app.post('/api/control/:username/move', requireAccountAccess, (req, res) => {
   const { username } = req.params;
   const { direction, state: pressed } = req.body || {};
   if (!VALID_MOVE_DIRECTIONS.includes(direction)) {
     return res.status(400).json({ error: 'Ungueltige Richtung' });
+  }
+  if (isBedrockKey(username)) {
+    if (direction !== 'sneak') return res.status(400).json({ error: 'Bedrock-Accounts können hier nicht laufen – nur schleichen und klicken' });
+    return bedrockControl(req, res, async (client, view) => {
+      const r = await client.befehl('schleichen', { an: !!pressed });
+      if (view) view.state.sneaking = !!pressed;
+      auditWeb(req, pressed ? 'Schleichen an' : 'Schleichen aus', username, pressed && r && r.fahrzeug ? 'steigt aus' : '');
+      return { ok: true };
+    }, { needView: false });
   }
   const botState = bots[username];
   if (!botState || !botState.bot) {
@@ -6500,6 +6552,20 @@ function isMountableEntity(e) {
 
 app.post('/api/control/:username/rightclick', requireAccountAccess, (req, res) => {
   const { username } = req.params;
+  if (isBedrockKey(username)) {
+    // wie unten: erst einsteigen, sonst das Item in der Hand benutzen
+    return bedrockControl(req, res, async (client, view) => {
+      const ziel = await client.befehl('fahrzeug');
+      if (ziel) {
+        view.clickEntity(ziel, 'interact');
+        auditWeb(req, 'Rechtsklick', username, `einsteigen: ${bedrockInventar.vehicleLabel(ziel.typ)}`);
+        return { ok: true, mounted: true };
+      }
+      const r = view.useHeld(!!(req.body || {}).hold);
+      auditWeb(req, 'Rechtsklick', username, r.used ? r.label : 'leere Hand');
+      return { ok: true, mounted: false, used: r.used };
+    });
+  }
   const botState = bots[username];
   if (!botState || !botState.bot) {
     return res.status(400).json({ error: 'Account ist nicht online' });
@@ -6540,6 +6606,9 @@ app.post('/api/control/:username/rightclick', requireAccountAccess, (req, res) =
 
 // Rechtsklick losgelassen: Benutzen beenden (wie Maustaste loslassen im Spiel)
 app.post('/api/control/:username/rightclick-release', requireAccountAccess, (req, res) => {
+  if (isBedrockKey(req.params.username)) {
+    return bedrockControl(req, res, async (client, view) => ({ ok: true, ...view.useRelease() }));
+  }
   const botState = bots[req.params.username];
   if (!botState || !botState.bot) return res.status(400).json({ error: 'Account ist nicht online' });
   try {
@@ -6555,6 +6624,16 @@ app.post('/api/control/:username/rightclick-release', requireAccountAccess, (req
 
 app.post('/api/control/:username/leftclick', requireAccountAccess, (req, res) => {
   const { username } = req.params;
+  if (isBedrockKey(username)) {
+    return bedrockControl(req, res, async (client, view) => {
+      const ziel = await client.befehl('angriff');
+      if (ziel) view.clickEntity(ziel, 'attack');
+      else await client.befehl('schwingen');
+      const target = ziel ? (ziel.name || ziel.typ || 'entity') : null;
+      auditWeb(req, 'Linksklick', username, target ? `auf ${target}` : 'in die Luft');
+      return { ok: true, target };
+    });
+  }
   const botState = bots[username];
   if (!botState || !botState.bot) {
     return res.status(400).json({ error: 'Account ist nicht online' });

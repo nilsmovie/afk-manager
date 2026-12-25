@@ -640,6 +640,7 @@ function inventorySnapshot(bot, opts = {}) {
     food: typeof bot.food === 'number' ? bot.food : null,
     position: positionInfo(bot),
     dimension: dimensionInfo(bot),
+    sneaking: typeof bot.getControlState === 'function' ? !!bot.getControlState('sneak') : false,
     icons: iconsVersion(),
   };
 }

@@ -235,7 +235,7 @@ module.exports = {
       await neu()
       const pos = await p.waitForFunction(() => !document.getElementById('posBox').hidden && /Nether/.test(document.getElementById('posBox').textContent), null, { timeout: 8000 * zr }).then(() => true, () => false)
       t.chk(`Browser ${ww}: Bewegung mit Bedrock: Position (Nether, X 12 · Y 70 · Z 8)`, pos && /X 12 · Y 70 · Z 8/.test(await p.textContent('#posBox')), await p.textContent('#posBox'))
-      t.chk(`Browser ${ww}: keine Steuerknöpfe, Hinweis statt dessen`, await p.evaluate(() => getComputedStyle(document.querySelector('#controlCard .control-grid')).display === 'none' && getComputedStyle(document.querySelector('#controlCard .control-row')).display === 'none' && !document.getElementById('ctrlBedrockNote').hidden))
+      t.chk(`Browser ${ww}: kein W/A/S/D (nur Schleichen und Klicks), mit Hinweis`, await p.evaluate(() => getComputedStyle(document.querySelector('#controlCard .control-grid')).display === 'none' && getComputedStyle(document.querySelector('#controlCard .control-row')).display !== 'none' && !document.getElementById('ctrlBedrockNote').hidden))
       t.chk(`Browser ${ww}: Inventar und Chat folgen`, (await p.$eval('#invAccountSelect', (el) => el.value)) === '.eins' && (await p.$eval('#chatAccountSelect', (el) => el.value)) === '.eins')
       if (shot) { await p.$eval('#controlCard', (el) => el.scrollIntoView()); await p.screenshot({ path: `${shot}/bedrock-bewegung-${breite}.png`, fullPage: false }) }
       await p.waitForFunction(() => !!document.querySelector('#invBody .slot[data-slot="37"] .count, #invBody .slot[data-slot="37"]'), null, { timeout: 8000 * zr })
