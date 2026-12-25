@@ -113,7 +113,7 @@ git checkout main          # später wieder auf den neuesten Stand
 ## Was nur auf deinem Rechner bleibt
 
 Diese Dateien entstehen im laufenden Betrieb und kommen **nie** ins Repository (siehe
-`.gitignore`): `.env`, `accounts.json`, `users.json`, `servers.json`, `verbindungen.json`,
+`.gitignore`): `.env`, `accounts.json`, `users.json`, `servers.json`, `verbindungen.json`, `pausierte-accounts.json`,
 `statistik.json`, `item-icons/` (Bilder aus dem Spiel, siehe ANLEITUNG),
 `audit.log`, `audit-known-ips.json` und deren Sicherungskopien (auch
 `accounts.vor-mehrserver.json`). Die Microsoft-Logins liegen unter `~/.minecraft/nmp-cache`.

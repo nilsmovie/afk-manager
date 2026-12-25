@@ -1421,8 +1421,9 @@
     word-break: break-word;
     margin: 0 0 16px;
   }
-  .msg-actions { display: flex; justify-content: flex-end; gap: 8px; }
+  .msg-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
   .msg-actions button { padding: 8px 20px; border-radius: 999px; }
+  @media (max-width: 480px) { .msg-actions.three { gap: 6px; } .msg-actions.three button { padding: 8px 12px; } }
   .msg-input { display: block; margin: 0 0 16px; }
   .msg-box button.msg-cancel {
     background: transparent;
@@ -1728,6 +1729,7 @@
     <input type="text" class="msg-input" id="msgInput" autocomplete="off" spellcheck="false" style="display:none">
     <div class="msg-actions">
       <button type="button" class="msg-cancel" id="msgCancel" style="display:none">Abbrechen</button>
+      <button type="button" class="msg-alt" id="msgAlt" style="display:none"></button>
       <button type="button" id="msgOk">OK</button>
     </div>
   </div>
@@ -1743,6 +1745,7 @@ const msgTextEl = document.getElementById('msgText');
 const msgInput = document.getElementById('msgInput');
 const msgOkBtn = document.getElementById('msgOk');
 const msgCancelBtn = document.getElementById('msgCancel');
+const msgAltBtn = document.getElementById('msgAlt'); // dritte Möglichkeit bei Ja/Nein-Fragen (altLabel)
 let msgReturnFocus = null;
 let msgResolve = null; // Aufloeser des gerade offenen Dialogs
 let msgMode = 'alert';
@@ -1760,11 +1763,11 @@ function finishDialog(ok) {
   msgReturnFocus = null;
   if (!resolve) return;
   if (mode === 'prompt') resolve(ok ? value : null);
-  else if (mode === 'confirm') resolve(!!ok);
+  else if (mode === 'confirm') resolve(ok === 'alt' ? 'alt' : !!ok);
   else resolve(true);
 }
 
-function openDialog({ mode, text, title, isError = false, defaultValue = '', okLabel = 'OK', danger = false }) {
+function openDialog({ mode, text, title, isError = false, defaultValue = '', okLabel = 'OK', altLabel = '', danger = false }) {
   // Ist schon ein Dialog offen, wird er als "abgebrochen" beendet
   if (msgOverlay.classList.contains('open')) finishDialog(false);
   msgReturnFocus = document.activeElement;
@@ -1775,6 +1778,9 @@ function openDialog({ mode, text, title, isError = false, defaultValue = '', okL
   msgInput.style.display = mode === 'prompt' ? 'block' : 'none';
   msgInput.value = mode === 'prompt' ? String(defaultValue) : '';
   msgCancelBtn.style.display = mode === 'alert' ? 'none' : '';
+  msgAltBtn.style.display = mode === 'confirm' && altLabel ? '' : 'none';
+  msgAltBtn.textContent = altLabel;
+  msgAltBtn.parentElement.classList.toggle('three', mode === 'confirm' && !!altLabel);
   msgOkBtn.textContent = okLabel;
   msgOkBtn.classList.toggle('danger-fill', !!danger);
   msgOverlay.classList.add('open');
@@ -1786,13 +1792,14 @@ function openDialog({ mode, text, title, isError = false, defaultValue = '', okL
 
 // Meldung (ersetzt alert). isError = true -> rote Variante, sonst neutraler Hinweis
 function showMessage(text, isError = true) { openDialog({ mode: 'alert', text, isError }); }
-// Ja/Nein-Frage (ersetzt confirm) -> Promise<boolean>
+// Ja/Nein-Frage (ersetzt confirm) -> Promise<boolean>; mit altLabel gibt es einen dritten Knopf -> 'alt'
 function showConfirm(text, opts = {}) { return openDialog({ mode: 'confirm', text, ...opts }); }
 // Texteingabe (ersetzt prompt) -> Promise<string | null> (null = abgebrochen)
 function showPrompt(text, defaultValue = '', opts = {}) { return openDialog({ mode: 'prompt', text, defaultValue, ...opts }); }
 
 msgOkBtn.addEventListener('click', () => finishDialog(true));
 msgCancelBtn.addEventListener('click', () => finishDialog(false));
+msgAltBtn.addEventListener('click', () => finishDialog('alt'));
 msgOverlay.addEventListener('click', (e) => { if (e.target === msgOverlay) finishDialog(false); });
 document.addEventListener('keydown', (e) => {
   if (!msgOverlay.classList.contains('open')) return;
@@ -1800,7 +1807,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.target === msgInput) { e.preventDefault(); finishDialog(true); return; }
   if (e.key === 'Tab') {
     // Fokus im Dialog halten
-    const items = [msgInput, msgCancelBtn, msgOkBtn].filter((el) => el.getClientRects().length > 0);
+    const items = [msgInput, msgCancelBtn, msgAltBtn, msgOkBtn].filter((el) => el.getClientRects().length > 0);
     if (!items.length) return;
     const first = items[0];
     const last = items[items.length - 1];
@@ -2628,13 +2635,22 @@ async function stopAccount(username) {
   await fetch('/api/stop/' + encodeURIComponent(username), { method: 'POST' });
 }
 async function removeAccount(username) {
-  const confirmed = await showConfirm('Account ' + username + ' wirklich entfernen?', {
-    title: 'Account entfernen',
-    okLabel: 'Entfernen',
-    danger: true,
-  });
-  if (!confirmed) return;
-  await fetch('/api/accounts/' + encodeURIComponent(username), { method: 'DELETE' });
+  const answer = await showConfirm(
+    `Account ${username} wirklich entfernen?\n\n`
+    + 'Pausieren: Er verschwindet hier, der Login bleibt gespeichert. Zurückholen geht in der Verwaltung.\n\n'
+    + 'Entfernen: Auch der gespeicherte Login wird gelöscht.', {
+      title: 'Account entfernen',
+      okLabel: 'Entfernen',
+      altLabel: 'Pausieren',
+      danger: true,
+    });
+  if (!answer) return;
+  const url = '/api/accounts/' + encodeURIComponent(username);
+  const res = answer === 'alt' ? await fetch(url + '/pause', { method: 'POST' }) : await fetch(url, { method: 'DELETE' });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    showMessage(data.error || 'Das hat nicht geklappt');
+  }
 }
 // ---------- Reihenfolge der Accounts (Owner/Admin) ----------
 let accSortMode = false;

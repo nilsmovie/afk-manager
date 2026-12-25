@@ -831,6 +831,7 @@ app.put('/api/users/:username', requireAdmin, async (req, res) => {
       if ((target.discordUserIds || []).length || (target.discordRoleIds || []).length) changes.push('Discord-Verknüpfung entfernt');
       delete target.discordUserIds;
       delete target.discordRoleIds;
+      forgetUserInPaused(target.username);
     }
   }
   if (target.role !== roleBefore) changes.push(`Rolle ${roleBefore} -> ${target.role}`);
@@ -860,6 +861,7 @@ app.delete('/api/users/:username', requireAdmin, (req, res) => {
 
   users = users.filter((u) => u.username !== target.username);
   saveUsers();
+  forgetUserInPaused(target.username);
   // Alle bestehenden Sitzungen dieses Benutzers sofort ungueltig machen
   endSessionsOf(target.username);
   auditWeb(req, 'Benutzer gelöscht', target.username, `Rolle ${target.role}`);
@@ -927,6 +929,46 @@ app.get(['/', '/index.html'], (req, res) => {
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ---------- Accounts laden/speichern ----------
+// Einen gespeicherten Eintrag (accounts.json, pausierte Accounts) auf die bekannten Felder bringen
+function normalizeAccount(a) {
+  return {
+    username: a.username,
+    authType: 'premium',
+    // Wurde dieser Account schon mindestens einmal erfolgreich verbunden?
+    // Wichtig, damit /hide auch nach einem Serverneustart (also einem "Reconnect" aus
+    // Sicht des Minecraft-Servers) korrekt gesendet wird, nicht nur bei einem echten
+    // ersten Join seit dem letzten Programmstart.
+    everJoined: a.everJoined === true,
+    // Welcher Account SOLL eigentlich die Chat-Quelle sein (unabhaengig davon, ob er
+    // gerade temporaer verdraengt wurde, weil er woanders eingeloggt ist).
+    preferredChatSource: a.preferredChatSource === true,
+    // Fester, NIE veraenderlicher Schluessel, mit dem sich prismarine-auth die
+    // Microsoft-Zugangsdaten merkt. Bleibt beim Umbenennen unangetastet, damit man
+    // sich nach einem Rename nicht neu per Microsoft anmelden muss.
+    authCacheId: a.authCacheId || a.username,
+    // Bedrock: fester Schluessel fuer den Login-Speicher von bedrock-protocol (der Gamertag beim
+    // ersten Anlegen). Frueher war das der aktuelle Name - nach einem Umbenennen war der
+    // gespeicherte Login dann weg. Bestehende Accounts behalten ihren bisherigen Schluessel.
+    ...(isBedrockAccount(a.username)
+      ? { bedrockCacheId: typeof a.bedrockCacheId === 'string' && a.bedrockCacheId ? a.bedrockCacheId : a.username.slice(1) }
+      : {}),
+    // Liste von Auto-Chat-Aktionen nach jedem Reconnect.
+    // Format: [{ text: '/hide', delaySeconds: 60 }, ...]
+    // Leer = keine automatischen Nachrichten.
+    autoChat: Array.isArray(a.autoChat) ? a.autoChat : [],
+    // Soll bei "anderswo eingeloggt" eine Discord-Nachricht kommen? Neue Accounts bekommen
+    // beim Anlegen "aus"; aeltere Eintraege ohne diese Angabe bleiben wie bisher "an".
+    notifyElsewhere: a.notifyElsewhere !== false,
+    // Offene "anderswo eingeloggt"-Meldung mit Start-Knopf (wird beim naechsten Start aktualisiert)
+    elsewhereNotice: a.elsewhereNotice && a.elsewhereNotice.channelId && a.elsewhereNotice.messageId
+      ? { channelId: String(a.elsewhereNotice.channelId), messageId: String(a.elsewhereNotice.messageId) }
+      : undefined,
+    // Vom Benutzer gestoppt -> bleibt auch nach einem Neustart des Managers aus, bis jemand startet
+    ...(a.stopped === true ? { stopped: true } : {}),
+    ...(a.stopped === true && a.stoppedElsewhere === true ? { stoppedElsewhere: true } : {}),
+  };
+}
+
 function loadAccounts() {
   // Versuche zuerst die Hauptdatei zu laden, bei Fehler automatisch das Backup verwenden
   for (const file of [ACCOUNTS_FILE, ACCOUNTS_BACKUP_FILE]) {
@@ -943,42 +985,7 @@ function loadAccounts() {
         console.warn('accounts.json nicht lesbar oder leer - Backup wird verwendet!');
       }
       // Migration: alte Eintraege bereinigen
-      const result = raw.map((a) => ({
-        username: a.username,
-        authType: 'premium',
-        // Wurde dieser Account schon mindestens einmal erfolgreich verbunden?
-        // Wichtig, damit /hide auch nach einem Serverneustart (also einem "Reconnect" aus
-        // Sicht des Minecraft-Servers) korrekt gesendet wird, nicht nur bei einem echten
-        // ersten Join seit dem letzten Programmstart.
-        everJoined: a.everJoined === true,
-        // Welcher Account SOLL eigentlich die Chat-Quelle sein (unabhaengig davon, ob er
-        // gerade temporaer verdraengt wurde, weil er woanders eingeloggt ist).
-        preferredChatSource: a.preferredChatSource === true,
-        // Fester, NIE veraenderlicher Schluessel, mit dem sich prismarine-auth die
-        // Microsoft-Zugangsdaten merkt. Bleibt beim Umbenennen unangetastet, damit man
-        // sich nach einem Rename nicht neu per Microsoft anmelden muss.
-        authCacheId: a.authCacheId || a.username,
-        // Bedrock: fester Schluessel fuer den Login-Speicher von bedrock-protocol (der Gamertag beim
-        // ersten Anlegen). Frueher war das der aktuelle Name - nach einem Umbenennen war der
-        // gespeicherte Login dann weg. Bestehende Accounts behalten ihren bisherigen Schluessel.
-        ...(isBedrockAccount(a.username)
-          ? { bedrockCacheId: typeof a.bedrockCacheId === 'string' && a.bedrockCacheId ? a.bedrockCacheId : a.username.slice(1) }
-          : {}),
-        // Liste von Auto-Chat-Aktionen nach jedem Reconnect.
-        // Format: [{ text: '/hide', delaySeconds: 60 }, ...]
-        // Leer = keine automatischen Nachrichten.
-        autoChat: Array.isArray(a.autoChat) ? a.autoChat : [],
-        // Soll bei "anderswo eingeloggt" eine Discord-Nachricht kommen? Neue Accounts bekommen
-        // beim Anlegen "aus"; aeltere Eintraege ohne diese Angabe bleiben wie bisher "an".
-        notifyElsewhere: a.notifyElsewhere !== false,
-        // Offene "anderswo eingeloggt"-Meldung mit Start-Knopf (wird beim naechsten Start aktualisiert)
-        elsewhereNotice: a.elsewhereNotice && a.elsewhereNotice.channelId && a.elsewhereNotice.messageId
-          ? { channelId: String(a.elsewhereNotice.channelId), messageId: String(a.elsewhereNotice.messageId) }
-          : undefined,
-        // Vom Benutzer gestoppt -> bleibt auch nach einem Neustart des Managers aus, bis jemand startet
-        ...(a.stopped === true ? { stopped: true } : {}),
-        ...(a.stopped === true && a.stoppedElsewhere === true ? { stoppedElsewhere: true } : {}),
-      }));
+      const result = raw.map(normalizeAccount);
       // Falls (z.B. nach einem Update) noch niemand als bevorzugte Chat-Quelle markiert ist,
       // ist das per Definition der erste Account in der Liste.
       if (result.length > 0 && !result.some((a) => a.preferredChatSource)) {
@@ -1002,10 +1009,11 @@ function bedrockCacheIdOf(acc) {
   return (acc && acc.bedrockCacheId) || String((acc && acc.username) || '').replace(/^\./, '');
 }
 
-function saveAccounts() {
+function saveAccounts({ allowEmpty = false } = {}) {
   // Sicherheits-Check: NIE eine leere Liste speichern wenn zuvor Accounts vorhanden waren.
   // Verhindert, dass ein Bug oder Race-Condition die accounts.json leer ueberschreibt.
-  if (accounts.length === 0) {
+  // (allowEmpty: der letzte Account wurde gerade absichtlich entfernt oder pausiert)
+  if (accounts.length === 0 && !allowEmpty) {
     try {
       const existing = JSON.parse(fs.readFileSync(ACCOUNTS_FILE, 'utf8'));
       if (Array.isArray(existing) && existing.length > 0) {
@@ -1073,6 +1081,94 @@ function deleteBedrockCacheFiles(username) {
 }
 
 let accounts = loadAccounts(); // [{ username, authType: 'premium', everJoined: bool, preferredChatSource: bool }]
+
+// ---------- Pausierte Accounts (pausierte-accounts.json) ----------
+// Laengerfristig pausiert: Der Account steht nicht mehr in "accounts" und ist damit ueberall weg
+// (Liste, Alle starten, Warteschlange, Discord ...), als waere er entfernt. Hier liegt alles, was
+// zum Zurueckholen noetig ist: Einstellungen, Verbindungen zu weiteren Servern, wer ihn bedienen
+// durfte und sein Platz in der Liste. Der gespeicherte Microsoft-Login bleibt liegen.
+const PAUSED_FILE = path.join(__dirname, 'pausierte-accounts.json');
+const PAUSED_BACKUP_FILE = path.join(__dirname, 'pausierte-accounts.backup.json');
+function cleanPausedEntry(e) {
+  if (!e || typeof e !== 'object' || !e.account || typeof e.account.username !== 'string' || !e.account.username) return null;
+  const names = (x) => (Array.isArray(x) ? x.filter((n) => typeof n === 'string') : []);
+  const time = (x) => (Number.isFinite(x) && x > 0 ? x : null);
+  const login = e.login && typeof e.login === 'object' ? e.login : {};
+  return {
+    account: normalizeAccount(e.account),
+    connections: Array.isArray(e.connections) ? e.connections.filter((c) => c && typeof c === 'object') : [],
+    users: names(e.users), // Dashboard-Benutzer, die ihn bedienen durften
+    before: names(e.before), // Accounts, die in der Liste ueber bzw. unter ihm standen
+    after: names(e.after),
+    pausedAt: time(e.pausedAt),
+    pausedBy: typeof e.pausedBy === 'string' ? e.pausedBy.slice(0, 64) : '',
+    login: {
+      okAt: time(login.okAt), // zuletzt erneuert (null = es gab nie einen Login)
+      triedAt: time(login.triedAt),
+      expired: login.expired === true,
+      error: typeof login.error === 'string' ? login.error.slice(0, 160) : '',
+    },
+  };
+}
+function loadPausedAccounts() {
+  for (const file of [PAUSED_FILE, PAUSED_BACKUP_FILE]) {
+    if (!fs.existsSync(file)) continue;
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (!raw || !Array.isArray(raw.accounts)) throw new Error('unerwarteter Inhalt');
+      if (file === PAUSED_BACKUP_FILE) console.warn('[Pausiert] pausierte-accounts.json nicht lesbar - Sicherung wird verwendet!');
+      const seen = new Set(accounts.map((a) => a.username.toLowerCase()));
+      return raw.accounts.map(cleanPausedEntry).filter((e) => {
+        // Steht er (z.B. nach einem Absturz mitten im Pausieren) auch in der normalen Liste, gilt die
+        if (!e || seen.has(e.account.username.toLowerCase())) return false;
+        seen.add(e.account.username.toLowerCase());
+        return true;
+      });
+    } catch (e) {
+      console.error(`[Pausiert] Fehler beim Laden von ${path.basename(file)}:`, e.message);
+      if (file === PAUSED_FILE) {
+        try { fs.copyFileSync(file, `${file}.vorher`); } catch (_) { /* dann eben ohne Kopie */ }
+      }
+    }
+  }
+  return [];
+}
+let pausedAccounts = loadPausedAccounts();
+function savePausedAccounts() {
+  const data = JSON.stringify({ version: 1, accounts: pausedAccounts }, null, 2);
+  const tmp = PAUSED_FILE + '.tmp';
+  fs.writeFileSync(tmp, data);
+  fs.renameSync(tmp, PAUSED_FILE);
+  try {
+    fs.writeFileSync(PAUSED_BACKUP_FILE, data);
+  } catch (e) {
+    console.error('[Pausiert] Sicherung fehlgeschlagen (nicht kritisch):', e.message);
+  }
+}
+function pausedByName(name) {
+  const n = String(name).toLowerCase();
+  return pausedAccounts.find((p) => p.account.username.toLowerCase() === n) || null;
+}
+// Geloeschte Benutzer (und neue Admins) bekommen beim Zurueckholen keine Rechte mehr
+function forgetUserInPaused(username) {
+  if (!pausedAccounts.some((p) => p.users.includes(username))) return;
+  pausedAccounts.forEach((p) => { p.users = p.users.filter((u) => u !== username); });
+  savePausedAccounts();
+}
+// Schluessel fuer den gespeicherten Login eines neuen Accounts. Hiess ein anderer Account frueher so
+// (umbenannt), gehoert der Schluessel noch ihm - sonst teilten sich beide einen Login.
+function freeCacheId(id, field) {
+  const used = new Set([...accounts, ...pausedAccounts.map((p) => p.account)].map((a) => a[field]).filter(Boolean));
+  let out = id;
+  for (let n = 2; used.has(out); n++) out = `${id}#${n}`;
+  return out;
+}
+function newCacheIds(username) {
+  return {
+    authCacheId: freeCacheId(username, 'authCacheId'),
+    ...(isBedrockAccount(username) ? { bedrockCacheId: freeCacheId(username.slice(1), 'bedrockCacheId') } : {}),
+  };
+}
 
 // ---------- Mehrere Server: Schalter (.env) ----------
 // Java-Accounts auf weiteren Servern: Standard AN (ohne weitere Server merkt man davon nichts)
@@ -5079,6 +5175,10 @@ function renameServerId(sv, newId) {
   }
   sv.id = newId;
   extraConnections.forEach((c) => { if (c.server === oldId) c.server = newId; });
+  if (pausedAccounts.some((p) => p.connections.some((c) => c.server === oldId))) {
+    pausedAccounts.forEach((p) => p.connections.forEach((c) => { if (c.server === oldId) c.server = newId; }));
+    savePausedAccounts();
+  }
   for (const [oldKey, newKey] of keys) {
     // Eine offene Code-Nachricht wird gerade (von stopBot) unter dem alten Namen abgeschlossen
     const msg = msaCodeMessages[oldKey];
@@ -5247,14 +5347,17 @@ app.post('/api/accounts', requireManageRights, (req, res) => {
   if (accounts.find((a) => a.username.toLowerCase() === username.toLowerCase())) {
     return res.status(400).json({ error: 'Account existiert bereits' });
   }
+  const paused = pausedByName(username);
+  if (paused) {
+    return res.status(409).json({ error: `„${paused.account.username}“ ist pausiert. Hol ihn in der Verwaltung unter „Pausierte Accounts“ zurück – dann ist kein neuer Login nötig.` });
+  }
   const isFirstAccount = accounts.length === 0;
   accounts.push({
     username,
     authType: 'premium',
     everJoined: false,
     preferredChatSource: isFirstAccount,
-    authCacheId: username,
-    ...(isBedrockAccount(username) ? { bedrockCacheId: username.slice(1) } : {}),
+    ...newCacheIds(username),
     notifyElsewhere: false, // Glocke bei neuen Accounts aus - im Dashboard einschaltbar
     autoChat: templateFor(DEFAULT_SERVER_ID),
     stopped: true, // im Dashboard angelegt, noch nicht gestartet -> bleibt aus, bis jemand startet
@@ -5288,6 +5391,12 @@ function renameAccount(oldUsername, newUsername, why = '') {
     }
   });
   if (usersChanged) saveUsers();
+  // Pausierte Accounts merken sich ihre Nachbarn in der Liste
+  if (pausedAccounts.some((p) => p.before.includes(oldUsername) || p.after.includes(oldUsername))) {
+    const swap = (list) => list.map((n) => (n === oldUsername ? newUsername : n));
+    pausedAccounts.forEach((p) => { p.before = swap(p.before); p.after = swap(p.after); });
+    savePausedAccounts();
+  }
 
   saveAccounts();
   broadcastAccountList();
@@ -5341,6 +5450,7 @@ function autoRenameAccount(oldName, newName) {
   const taken = accounts.find((a) => a !== acc && a.username.toLowerCase() === newName.toLowerCase());
   const problem = taken
     ? `es gibt schon einen Account „${taken.username}“ in der Liste`
+    : pausedByName(newName) ? `es gibt schon einen pausierten Account „${pausedByName(newName).account.username}“`
     : accountNameProblem(newName) ? 'der Name enthält Zeichen, die hier nicht erlaubt sind' : null;
   if (problem) {
     if (autoRenameWarned.get(oldName) === newName) return false; // nur einmal melden
@@ -5607,6 +5717,11 @@ function removeConnection(username, serverId) {
   stopBot(key);
   extraConnections = extraConnections.filter((c) => !(c.username === username && c.server === serverId));
   saveExtraConnections();
+  forgetConnState(key);
+  return key;
+}
+// Alles vergessen, was zu einer (schon gestoppten) Verbindung im Speicher steht
+function forgetConnState(key) {
   delete accountStats[key];
   delete bots[key];
   delete reconnectFailCount[key];
@@ -5616,7 +5731,6 @@ function removeConnection(username, serverId) {
   delete queueFails[key];
   queueDeferred.delete(key);
   manualWaiting.delete(key);
-  return key;
 }
 
 app.post('/api/accounts/:username/connections', requireManageRights, (req, res) => {
@@ -5671,37 +5785,27 @@ app.post('/api/accounts/order', requireManageRights, (req, res) => {
   res.json({ ok: true, order });
 });
 
-app.delete('/api/accounts/:username', requireManageRights, (req, res) => {
-  const { username } = req.params;
-  const acc = accounts.find((a) => a.username === username);
-  if (acc) {
-    auditWeb(req, 'Account gelöscht', username);
-    securityNotice(`🗑️ Account **${username}** wurde im Dashboard von **${req.user.username}** gelöscht`, loginClientIp(req), audit.deviceFromUA(req.headers['user-agent']));
-  }
-  const keys = acc ? connKeysOfAccount(username) : [username];
+// Account aus der Liste nehmen (Entfernen und Pausieren): alle Verbindungen trennen, Chat-Quelle
+// weitergeben, Rechte austragen. Um den gespeicherten Login kuemmert sich der Aufrufer.
+function takeOutAccount(acc) {
+  const username = acc.username;
+  const keys = connKeysOfAccount(username);
   keys.forEach((k) => stopBot(k));
-  if (acc) {
-    if (isBedrockAccount(username)) {
-      deleteBedrockCacheFiles(bedrockCacheIdOf(acc));
-    } else {
-      deleteAuthCacheFiles(acc.authCacheId);
-    }
-  }
-  accounts = accounts.filter((a) => a.username !== username);
-  keys.forEach((k) => delete accountStats[k]);
+  accounts = accounts.filter((a) => a !== acc);
+  keys.forEach((k) => forgetConnState(k));
+  autoRenameWarned.delete(username);
   if (extraConnections.some((c) => c.username === username)) {
     extraConnections = extraConnections.filter((c) => c.username !== username);
     saveExtraConnections();
   }
-  // Falls die geloeschte Chat-Quelle war, braucht jetzt jemand anderes die Markierung
+  // Falls er die bevorzugte Chat-Quelle war, braucht jetzt jemand anderes die Markierung
   if (accounts.length > 0 && !accounts.some((a) => a.preferredChatSource)) {
     accounts[0].preferredChatSource = true;
   }
-  // Falls der geloeschte Account gerade die aktive Chat-Quelle war, auf einen anderen wechseln
+  // Falls er gerade die aktive Chat-Quelle war, auf einen anderen wechseln (am liebsten einen, der online ist)
   if (currentChatSourceUsername === username) {
-    currentChatSourceUsername = accounts.length > 0 ? accounts[0].username : null;
+    currentChatSourceUsername = pickBestAvailableUsername(username) || (accounts.length > 0 ? accounts[0].username : null);
   }
-
   // Referenz aus allen Nutzer-Berechtigungen entfernen
   let usersChanged = false;
   users.forEach((u) => {
@@ -5713,10 +5817,188 @@ app.delete('/api/accounts/:username', requireManageRights, (req, res) => {
   });
   if (usersChanged) saveUsers();
 
-  saveAccounts();
+  saveAccounts({ allowEmpty: true });
   broadcastAccountList();
+}
+function deleteLoginFiles(acc) {
+  if (isBedrockAccount(acc.username)) deleteBedrockCacheFiles(bedrockCacheIdOf(acc));
+  else deleteAuthCacheFiles(acc.authCacheId);
+}
+
+app.delete('/api/accounts/:username', requireManageRights, (req, res) => {
+  const { username } = req.params;
+  const acc = accounts.find((a) => a.username === username);
+  if (acc) {
+    auditWeb(req, 'Account gelöscht', username);
+    securityNotice(`🗑️ Account **${username}** wurde im Dashboard von **${req.user.username}** gelöscht`, loginClientIp(req), audit.deviceFromUA(req.headers['user-agent']));
+    takeOutAccount(acc);
+    deleteLoginFiles(acc);
+  }
   res.json({ ok: true });
 });
+
+// ---------- Accounts pausieren und zurueckholen (Owner/Admin) ----------
+// Wo prismarine-auth den Login dieses Accounts ablegt (wie in startBot bzw. startBedrockBot)
+const MS_LOGIN_CLIENT_ID = '00000000441cc96b'; // = Titles.MinecraftNintendoSwitch, siehe authTitle
+function loginStoreOf(acc) {
+  const base = path.join(minecraftFolderPath, 'nmp-cache');
+  return isBedrockAccount(acc.username)
+    ? { folder: path.join(base, 'bedrock'), cacheId: bedrockCacheIdOf(acc) }
+    : { folder: base, cacheId: acc.authCacheId };
+}
+
+app.post('/api/accounts/:username/pause', requireManageRights, (req, res) => {
+  const { username } = req.params;
+  const acc = accounts.find((a) => a.username === username);
+  if (!acc) return res.status(404).json({ error: 'Account nicht gefunden' });
+  const index = accounts.indexOf(acc);
+  const entry = cleanPausedEntry({
+    account: { ...acc, preferredChatSource: false, stopped: true, stoppedElsewhere: false },
+    connections: extraConnections.filter((c) => c.username === username).map((c) => ({ ...c })),
+    users: users.filter((u) => u.allowedAccounts.includes(username)).map((u) => u.username),
+    before: accounts.slice(0, index).map((a) => a.username),
+    after: accounts.slice(index + 1).map((a) => a.username),
+    pausedAt: Date.now(),
+    pausedBy: req.user.username,
+    login: { okAt: microsoftLogin.storedLoginAt(loginStoreOf(acc)) },
+  });
+  // Erst sichern, dann aus der Liste nehmen - so geht er auch bei einem Absturz dazwischen nicht verloren
+  pausedAccounts.push(entry);
+  try {
+    savePausedAccounts();
+  } catch (e) {
+    pausedAccounts = pausedAccounts.filter((p) => p !== entry);
+    console.error('[Pausiert] Speichern fehlgeschlagen:', e.message);
+    return res.status(500).json({ error: 'Pausieren hat nicht geklappt (Datei konnte nicht gespeichert werden)' });
+  }
+  logChat(username, '--- Account pausiert (Zurückholen: Verwaltung -> Pausierte Accounts) ---');
+  takeOutAccount(acc);
+  auditWeb(req, 'Account pausiert', username);
+  securityNotice(`⏸️ Account **${username}** wurde im Dashboard von **${req.user.username}** pausiert`, loginClientIp(req), audit.deviceFromUA(req.headers['user-agent']));
+  res.json({ ok: true });
+});
+
+app.get('/api/paused-accounts', requireManageRights, (req, res) => {
+  res.json({
+    accounts: pausedAccounts.map((p) => ({
+      username: p.account.username,
+      pausedAt: p.pausedAt,
+      pausedBy: p.pausedBy,
+      servers: p.connections.map((c) => (getServer(c.server) || {}).name || c.server),
+      login: p.login.expired ? 'expired' : p.login.okAt ? 'ok' : 'missing',
+      loginOkAt: p.login.okAt,
+      loginError: !p.login.expired && p.login.error ? p.login.error : '',
+    })),
+    refreshDays: PAUSED_REFRESH_MS / (24 * 60 * 60 * 1000),
+  });
+});
+
+// Platz in der Liste: unter dem letzten, der frueher ueber ihm stand, sonst ueber dem ersten, der
+// frueher unter ihm stand, sonst ans Ende
+function pausedInsertIndex(entry) {
+  for (let i = accounts.length - 1; i >= 0; i--) if (entry.before.includes(accounts[i].username)) return i + 1;
+  const below = accounts.findIndex((a) => entry.after.includes(a.username));
+  return below === -1 ? accounts.length : below;
+}
+
+app.post('/api/paused-accounts/:username/restore', requireManageRights, (req, res) => {
+  const entry = pausedAccounts.find((p) => p.account.username === req.params.username);
+  if (!entry) return res.status(404).json({ error: 'Dieser Account ist nicht (mehr) pausiert' });
+  const name = entry.account.username;
+  if (accounts.some((a) => a.username.toLowerCase() === name.toLowerCase())) {
+    return res.status(409).json({ error: `Einen Account „${name}“ gibt es schon in der Liste` });
+  }
+  const first = accounts.length === 0;
+  // Bleibt gestoppt, bis jemand auf Start drueckt
+  accounts.splice(pausedInsertIndex(entry), 0, { ...entry.account, preferredChatSource: first, stopped: true });
+  if (first) currentChatSourceUsername = name;
+  pausedAccounts = pausedAccounts.filter((p) => p !== entry);
+  // Andere pausierte, die frueher neben ihm standen, sollen ihn beim Zurueckholen wiederfinden
+  pausedAccounts.forEach((p) => {
+    if (entry.before.includes(p.account.username)) p.after.push(name);
+    else if (entry.after.includes(p.account.username)) p.before.push(name);
+  });
+  const missingServers = [];
+  let connCount = 0;
+  for (const c of entry.connections) {
+    const r = cleanConnEntry({ ...c, username: name, stopped: true, stoppedElsewhere: false });
+    if (r.error) { missingServers.push(String(c.server)); continue; }
+    if (extraConnections.some((x) => x.server === r.value.server && x.preferredChatSource)) r.value.preferredChatSource = false;
+    extraConnections.push(r.value);
+    connCount++;
+  }
+  let usersChanged = false;
+  users.forEach((u) => {
+    if (u.role !== 'user' || !entry.users.includes(u.username) || u.allowedAccounts.includes(name)) return;
+    u.allowedAccounts.push(name);
+    usersChanged = true;
+  });
+  saveAccounts();
+  if (connCount) saveExtraConnections();
+  if (usersChanged) saveUsers();
+  savePausedAccounts();
+  broadcastAccountList();
+  logChat(name, '--- Account zurückgeholt (gestoppt, bis jemand auf Start drückt) ---');
+  auditWeb(req, 'Account zurückgeholt', name, missingServers.length ? `Server gibt es nicht mehr: ${missingServers.join(', ')}` : '');
+  securityNotice(`▶️ Account **${name}** wurde im Dashboard von **${req.user.username}** aus der Pause zurückgeholt`, loginClientIp(req), audit.deviceFromUA(req.headers['user-agent']));
+  res.json({ ok: true, loginExpired: entry.login.expired, missingServers });
+});
+
+app.delete('/api/paused-accounts/:username', requireManageRights, (req, res) => {
+  const entry = pausedAccounts.find((p) => p.account.username === req.params.username);
+  if (!entry) return res.status(404).json({ error: 'Dieser Account ist nicht (mehr) pausiert' });
+  pausedAccounts = pausedAccounts.filter((p) => p !== entry);
+  savePausedAccounts();
+  deleteLoginFiles(entry.account);
+  auditWeb(req, 'Pausierter Account gelöscht', entry.account.username);
+  securityNotice(`🗑️ Pausierter Account **${entry.account.username}** wurde im Dashboard von **${req.user.username}** gelöscht`, loginClientIp(req), audit.deviceFromUA(req.headers['user-agent']));
+  res.json({ ok: true });
+});
+
+// Gespeicherte Logins pausierter Accounts frisch halten: Lange nicht benutzt, verfallen sie bei
+// Microsoft. Etwa einmal im Monat wird der Login erneuert - ohne Verbindung zum Minecraft-Server.
+// Nimmt Microsoft ihn nicht mehr an (z.B. Passwort geaendert), steht das in der Verwaltung.
+const PAUSED_REFRESH_DAYS = parseFloat(process.env.MC_PAUSED_LOGIN_REFRESH_DAYS || '30');
+const PAUSED_REFRESH_MS = (Number.isFinite(PAUSED_REFRESH_DAYS) && PAUSED_REFRESH_DAYS > 0 ? PAUSED_REFRESH_DAYS : 0) * 24 * 60 * 60 * 1000;
+const PAUSED_CHECK_MS = Math.min(60 * 60 * 1000, PAUSED_REFRESH_MS / 4); // so oft nachsehen, ob einer dran ist
+const PAUSED_RETRY_MS = Math.min(12 * 60 * 60 * 1000, PAUSED_REFRESH_MS / 2); // nach Netzwerkfehlern
+let pausedRefreshBusy = false;
+async function refreshPausedLogins() {
+  if (pausedRefreshBusy) return;
+  pausedRefreshBusy = true;
+  try {
+    for (const entry of [...pausedAccounts]) {
+      const { login } = entry;
+      const now = Date.now();
+      if (!pausedAccounts.includes(entry) || login.expired || !login.okAt || now - login.okAt < PAUSED_REFRESH_MS) continue;
+      if (login.triedAt && now - login.triedAt < PAUSED_RETRY_MS) continue;
+      const r = await microsoftLogin.refreshStored({ ...loginStoreOf(entry.account), clientId: MS_LOGIN_CLIENT_ID });
+      if (!pausedAccounts.includes(entry)) continue; // waehrenddessen zurueckgeholt oder geloescht
+      const name = entry.account.username;
+      login.triedAt = Date.now();
+      login.error = r.ok ? '' : r.error;
+      if (r.ok) {
+        login.okAt = login.triedAt;
+        console.log(`[Pausiert] Login von ${name} erneuert`);
+      } else if (r.expired) {
+        login.expired = true;
+        console.warn(`[Pausiert] Login von ${name} ist abgelaufen (${r.error}) - beim Zurueckholen ist ein neuer Code noetig`);
+        audit.write({ src: 'system', who: 'AFK Manager', action: 'Login eines pausierten Accounts abgelaufen', target: name, detail: r.error });
+      } else {
+        console.warn(`[Pausiert] Login von ${name} konnte nicht erneuert werden (${r.error}) - neuer Versuch spaeter`);
+      }
+      savePausedAccounts();
+    }
+  } catch (e) {
+    console.error('[Pausiert] Fehler beim Erneuern der Logins:', e.message);
+  } finally {
+    pausedRefreshBusy = false;
+  }
+}
+if (PAUSED_REFRESH_MS > 0) {
+  setTimeout(refreshPausedLogins, Math.min(2 * 60 * 1000, PAUSED_CHECK_MS)).unref();
+  setInterval(refreshPausedLogins, PAUSED_CHECK_MS).unref();
+}
 
 app.get('/api/players/:username', requireAccountAccess, (req, res) => {
   const state = bots[req.params.username];
@@ -6704,14 +6986,17 @@ if (DISCORD_BOT_TOKEN && DISCORD_CHANNEL_ID) {
         message.reply(`❌ Account "${newUsername}" existiert schon.`).catch(() => {});
         return;
       }
+      if (pausedByName(newUsername)) {
+        message.reply(`⏸️ **${pausedByName(newUsername).account.username}** ist pausiert. Zurückholen geht im Dashboard in der Verwaltung unter „Pausierte Accounts“ – dann ist kein neuer Login nötig.`).catch(() => {});
+        return;
+      }
       const isFirstAccount = accounts.length === 0;
       accounts.push({
         username: newUsername,
         authType: 'premium',
         everJoined: false,
         preferredChatSource: isFirstAccount,
-        authCacheId: newUsername,
-        ...(isBedrockAccount(newUsername) ? { bedrockCacheId: newUsername.slice(1) } : {}),
+        ...newCacheIds(newUsername),
         notifyElsewhere: false, // Glocke bei neuen Accounts aus - im Dashboard einschaltbar
         autoChat: templateFor(DEFAULT_SERVER_ID),
       });

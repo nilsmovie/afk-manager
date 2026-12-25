@@ -11,6 +11,8 @@
 // ein Zeitlimit, und "slow_down" wird beachtet. Sonst verhaelt es sich wie das Original.
 'use strict'
 
+const crypto = require('crypto')
+const fs = require('fs')
 const path = require('path')
 
 const REQUEST_TIMEOUT_MS = 20000
@@ -111,4 +113,75 @@ function install () {
   return n
 }
 
-module.exports = { install, REJECTED }
+// ---------- Gespeicherten Login frisch halten (pausierte Accounts) ----------
+// Ein gespeicherter Login, der lange nicht benutzt wird, verfaellt bei Microsoft. Deshalb kann der
+// Manager ihn erneuern, ohne den Account zu starten: dieselbe Anfrage, die prismarine-auth beim
+// Verbinden stellt (LiveTokenManager.refreshTokens), aber mit Zeitlimit und klarem Ergebnis.
+// Die Datei benennt prismarine-auth nach den ersten 6 Zeichen des SHA1-Hashes vom Cache-Schluessel.
+const SCOPE = 'service::user.auth.xboxlive.com::MBI_SSL'
+
+function loginFile (folder, cacheId) {
+  const hash = crypto.createHash('sha1').update(cacheId ?? '', 'binary').digest('hex').substring(0, 6)
+  return path.join(folder, `${hash}_live-cache.json`)
+}
+
+function readLogin (file) {
+  try {
+    const cached = JSON.parse(fs.readFileSync(file, 'utf8'))
+    return cached && cached.token && typeof cached.token.refresh_token === 'string' && cached.token.refresh_token ? cached : null
+  } catch (e) {
+    return null
+  }
+}
+
+// Wann wurde der gespeicherte Login zuletzt erneuert? null = es gibt keinen
+function storedLoginAt ({ folder, cacheId }) {
+  const file = loginFile(folder, cacheId)
+  const cached = readLogin(file)
+  if (!cached) return null
+  if (Number.isFinite(cached.token.obtainedOn)) return cached.token.obtainedOn
+  try { return Math.round(fs.statSync(file).mtimeMs) } catch (e) { return null }
+}
+
+// -> { ok: true } | { ok: false, expired, error }
+//    expired: Microsoft nimmt den gespeicherten Login nicht mehr an, nur ein neuer Code hilft.
+//    Sonst (Netzwerk, Stoerung bei Microsoft): spaeter nochmal versuchen.
+async function refreshStored ({ folder, cacheId, clientId }) {
+  const file = loginFile(folder, cacheId)
+  const cached = readLogin(file)
+  if (!cached) return { ok: false, expired: true, error: 'kein gespeicherter Login' }
+  const { Endpoints } = require('prismarine-auth/src/common/Constants')
+  const used = cached.token.refresh_token
+  let status = 0
+  let body = null
+  try {
+    const r = await fetch(Endpoints.live.tokenRequest, {
+      method: 'post',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ scope: SCOPE, client_id: clientId, grant_type: 'refresh_token', refresh_token: used }).toString(),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    })
+    status = r.status
+    body = await r.json()
+  } catch (e) {
+    return { ok: false, expired: false, error: status ? `HTTP ${status}` : String(e.message).slice(0, 120) }
+  }
+  if (!body || !body.access_token) {
+    const code = body && typeof body.error === 'string' ? body.error.replace(/[^\w-]/g, '').slice(0, 60) : ''
+    return { ok: false, expired: code === 'invalid_grant' || code === 'interaction_required', error: code || `HTTP ${status}` }
+  }
+  // Inzwischen geloescht oder vom laufenden Account selbst erneuert? Dann nichts anfassen
+  const now = readLogin(file)
+  if (!now || now.token.refresh_token !== used) return { ok: true }
+  const tmp = `${file}.tmp`
+  try {
+    fs.writeFileSync(tmp, JSON.stringify({ ...now, token: { refresh_token: used, ...body, obtainedOn: Date.now() } }), { mode: fs.statSync(file).mode })
+    fs.renameSync(tmp, file)
+  } catch (e) {
+    try { fs.unlinkSync(tmp) } catch (_) { /* gab es nicht */ }
+    return { ok: false, expired: false, error: `Speichern fehlgeschlagen (${e.code || e.message})` }
+  }
+  return { ok: true }
+}
+
+module.exports = { install, REJECTED, storedLoginAt, refreshStored }

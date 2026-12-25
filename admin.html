@@ -369,6 +369,13 @@
     <div id="serverList"></div>
   </div>
 
+  <div class="card" id="pausedCard">
+    <h2>Pausierte Accounts</h2>
+    <p class="sub card-hint">Pausierte Accounts sind überall ausgeblendet und starten nicht. Pausieren geht im Dashboard
+      über das ✕ am Account. Der gespeicherte Login bleibt erhalten<span id="pausedRefreshHint"></span>.</p>
+    <div id="pausedList"></div>
+  </div>
+
   <div class="card">
     <h2>Mein Passwort ändern</h2>
     <div class="error-msg" id="pwError"></div>
@@ -535,6 +542,7 @@ async function init() {
 
   await loadUsers();
   loadServers();
+  loadPaused();
   // Aktive Anmeldungen und Protokoll gibt es nur fuer den Owner
   if (myRole === 'owner') {
     document.querySelectorAll('.owner-only').forEach((el) => { el.style.display = ''; });
@@ -833,6 +841,78 @@ function fmtAgo(ms) {
 // ---------- Server ----------
 let allServers = [];
 const openServerPanels = new Set(); // Server-IDs, deren Bearbeiten-Bereich offen ist
+
+// ---------- Pausierte Accounts ----------
+let pausedBusy = false;
+async function loadPaused() {
+  const res = await fetch('/api/paused-accounts');
+  if (!res.ok) return;
+  const data = await res.json();
+  const days = Math.round(Number(data.refreshDays));
+  document.getElementById('pausedRefreshHint').textContent = days >= 1 ? ` und wird etwa alle ${days} Tage erneuert` : '';
+  renderPaused(Array.isArray(data.accounts) ? data.accounts : []);
+}
+function dayText(ts) { return ts ? new Date(ts).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '?'; }
+function pausedLoginText(p) {
+  if (p.login === 'expired') return '⚠️ Login abgelaufen – beim Starten brauchst du einen neuen Code';
+  if (p.login === 'missing') return 'Kein Login gespeichert – beim Starten kommt ein Code';
+  return `Login gespeichert, zuletzt erneuert am ${dayText(p.loginOkAt)}${p.loginError ? ' (letzter Versuch hat nicht geklappt, wird wiederholt)' : ''}`;
+}
+function renderPaused(list) {
+  const wrap = document.getElementById('pausedList');
+  wrap.innerHTML = list.length ? '' : '<span class="sub">Gerade ist kein Account pausiert.</span>';
+  list.forEach((p) => {
+    const row = document.createElement('div');
+    row.className = 'user-row';
+    row.innerHTML = `
+      <div class="user-info">
+        <span class="user-name">${escapeHtml(p.username)}</span>
+        <span class="allowed-list">Pausiert seit ${escapeHtml(dayText(p.pausedAt))}${p.pausedBy ? ` von ${escapeHtml(p.pausedBy)}` : ''}${p.servers && p.servers.length ? ` · auch auf: ${escapeHtml(p.servers.join(', '))}` : ''}</span>
+        <span class="allowed-list">${escapeHtml(pausedLoginText(p))}</span>
+      </div>
+      <div class="user-actions">
+        <button class="small" onclick="restorePaused(${jsArg(p.username)})">Zurückholen</button>
+        <button class="small danger" onclick="deletePaused(${jsArg(p.username)})">Endgültig löschen</button>
+      </div>`;
+    wrap.appendChild(row);
+  });
+}
+async function pausedAction(url, method) {
+  if (pausedBusy) return null;
+  pausedBusy = true;
+  try {
+    const res = await fetch(url, { method });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) showMessage(data.error || 'Das hat nicht geklappt');
+    await loadPaused();
+    return res.ok ? data : null;
+  } finally {
+    pausedBusy = false;
+  }
+}
+async function restorePaused(username) {
+  const data = await pausedAction(`/api/paused-accounts/${encodeURIComponent(username)}/restore`, 'POST');
+  if (!data) return;
+  // Die Account-Auswahl bei den Benutzern und die Zahlen bei den Servern neu laden
+  const accRes = await fetch('/api/accounts');
+  if (accRes.ok) allAccounts = (await accRes.json()).map((a) => a.username);
+  const box = document.getElementById('newUserAccountChecklist');
+  renderChecklist(box, [...box.querySelectorAll('input:checked')].map((i) => i.value));
+  loadUsers();
+  loadServers();
+  const notes = [`${username} ist wieder in der Liste. Er bleibt gestoppt, bis du ihn im Dashboard startest.`];
+  if (data.loginExpired) notes.push('Der gespeicherte Login ist abgelaufen – beim Starten kommt ein neuer Code.');
+  if (data.missingServers && data.missingServers.length) notes.push(`Diese Server gibt es nicht mehr: ${data.missingServers.join(', ')}`);
+  showMessage(notes.join('\n\n'), false);
+}
+async function deletePaused(username) {
+  const confirmed = await showConfirm(`${username} endgültig löschen? Auch der gespeicherte Login wird gelöscht.`, {
+    title: 'Account löschen',
+    okLabel: 'Endgültig löschen',
+    danger: true,
+  });
+  if (confirmed) await pausedAction(`/api/paused-accounts/${encodeURIComponent(username)}`, 'DELETE');
+}
 
 async function loadServers() {
   const res = await fetch('/api/servers');
