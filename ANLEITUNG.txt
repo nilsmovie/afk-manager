@@ -45,6 +45,7 @@ Reihenfolge änderst du mit "↕ Reihenfolge", siehe Abschnitt 2).
 Damit entsteht der Ordner "afk-manager" mit allen Programmdateien. Beim
 Betrieb kommen weitere Dateien dazu:
    accounts.json, accounts.backup.json   (deine Minecraft-Accounts)
+   pausierte-accounts.json               (pausierte Accounts, Abschnitt 5)
    users.json, users.backup.json         (Dashboard-Benutzer, Passwörter gehasht)
    servers.json, verbindungen.json       (nur bei mehreren Servern, Abschnitt 5b)
    statistik.json                        (Online-Zeiten von heute, übersteht Neustarts)
@@ -177,6 +178,21 @@ Buttons pro Account:
                       Neu hinzugefügte Accounts starten mit 🔕 (aus);
                       bestehende Accounts behalten ihre Einstellung.
    ✕                  Account entfernen (löscht auch den gespeicherten Login)
+                      oder pausieren (Login bleibt, siehe unten)
+
+Account länger nicht gebraucht? Pausieren (Owner/Admin):
+   ✕ am Account -> "Pausieren". Er wird getrennt und ist dann überall weg, als
+   wäre er entfernt: Liste, "Alle starten", Auswahlfelder, Discord-Übersicht.
+   Der gespeicherte Login bleibt aber da. Zurückholen: Verwaltung ->
+   "Pausierte Accounts" -> "Zurückholen". Auto-Chat, Glocke, weitere Server,
+   der Platz in der Liste und die Rechte der Benutzer sind wieder wie vorher;
+   der Account bleibt gestoppt, bis du auf Start drückst. Nur die Online-Zeit
+   von heute beginnt neu. "Endgültig löschen" löscht auch den Login.
+   Ein Login, der lange nicht benutzt wird, verfällt bei Microsoft. Deshalb
+   erneuert der Manager die Logins pausierter Accounts etwa alle 30 Tage
+   (MC_PAUSED_LOGIN_REFRESH_DAYS), ohne auf den Server zu gehen - dafür muss er
+   laufen. Steht in der Verwaltung "Login abgelaufen" (z.B. nach einer
+   Passwortänderung), kommt beim nächsten Start ein neuer Code.
 
 Reihenfolge ändern (Owner/Admin): Oben in der Account-Karte "↕ Reihenfolge"
 drücken. Statt der Knöpfe stehen dann Platz-Nummer, "▲ Hoch" und "▼ Runter" da;
@@ -726,6 +742,7 @@ Programmdateien nicht selbst, sonst bricht "git pull" ab.
 
 Sichern: Kopiere ab und zu accounts.json, users.json, deine .env und den
 nmp-cache-Ordner an einen sicheren, privaten Ort (nicht in die Cloud-Freigabe!).
+Hast du pausierte Accounts, gehört pausierte-accounts.json auch dazu.
 
 
 ------------------------------------------------------------------------------
@@ -739,7 +756,7 @@ nmp-cache-Ordner an einen sicheren, privaten Ort (nicht in die Cloud-Freigabe!).
    mitlesbar. Für den Zugriff von außen nimm HTTPS, z.B. über einen
    Cloudflare Tunnel, ein VPN oder einen Reverse-Proxy.
  - NIEMALS weitergeben oder hochladen: .env, accounts.json, users.json,
-   die *.backup.json-Dateien, den nmp-cache-Ordner, Logs und core.*-Dateien.
+   pausierte-accounts.json, die *.backup.json-Dateien, den nmp-cache-Ordner, Logs und core.*-Dateien.
    Darin stehen Passwort-Hashes, Discord-Token, Webhook-URLs und die
    Microsoft-Logins deiner Accounts.
  - Ist ein Discord-Bot-Token oder eine Webhook-URL versehentlich öffentlich
@@ -973,7 +990,7 @@ Warum fliegen Accounts raus? (Log lesen)
 Protokoll: wer hat was gemacht (Webseite und Discord)
    Jede Aktion wird mit Uhrzeit festgehalten:
     - Webseite: Anmeldung (auch fehlgeschlagene), Abmeldung, Accounts anlegen,
-      löschen, starten, stoppen, Chat/Befehle, Stern, Glocke,
+      löschen, pausieren, zurückholen, starten, stoppen, Chat/Befehle, Stern, Glocke,
       Auto-Chat, Benutzer anlegen/ändern/löschen, Passwortänderungen, Server
       und Verbindungen anlegen/ändern/entfernen (mit Server, z.B.
       "NilsMovie@lobby") - jeweils mit Benutzer, IP-Adresse und Gerät

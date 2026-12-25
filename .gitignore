@@ -11,6 +11,8 @@
 accounts.json
 accounts.backup.json
 accounts.vor-mehrserver.json
+pausierte-accounts.json
+pausierte-accounts.backup.json
 users.json
 users.backup.json
 servers.json

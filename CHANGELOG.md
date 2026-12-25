@@ -1,5 +1,24 @@
 # Änderungen
 
+## Accounts pausieren (Dezember 2026)
+
+- ✕ am Account fragt jetzt "Abbrechen / Pausieren / Entfernen". Pausieren nimmt den Account aus der Liste
+  wie Entfernen, der gespeicherte Microsoft-Login bleibt. Zurückholen und endgültig löschen in der
+  Verwaltung, Karte "Pausierte Accounts" (Owner/Admin).
+- Neue Datei `pausierte-accounts.json` (+ `.backup.json`, beide in `.gitignore`): Einstellungen, Verbindungen
+  zu weiteren Servern, berechtigte Benutzer und Nachbarn in der Liste. Nach dem Zurückholen bleibt der
+  Account gestoppt.
+- Routen: `POST /api/accounts/:name/pause`, `GET /api/paused-accounts`,
+  `POST /api/paused-accounts/:name/restore`, `DELETE /api/paused-accounts/:name`.
+- Gespeicherte Logins pausierter Accounts werden alle `MC_PAUSED_LOGIN_REFRESH_DAYS` (Standard 30) Tage bei
+  Microsoft erneuert, ohne Verbindung zum Server (`microsoftLogin.refreshStored`). Netzwerkfehler: später
+  nochmal; lehnt Microsoft ab, steht "Login abgelaufen" in der Verwaltung und im Protokoll.
+- Hinzufügen (Dashboard, `!add`) und automatisches Umbenennen kennen die Namen pausierter Accounts.
+- Neue Accounts bekommen einen eigenen Login-Schlüssel, wenn ein anderer (umbenannter oder pausierter)
+  Account den Namen noch als Schlüssel benutzt – vorher teilten sich beide einen Login.
+- Der letzte Account in der Liste lässt sich jetzt dauerhaft entfernen (kam nach einem Neustart zurück).
+- Neues Szenario 65 (58 ok).
+
 ## Chat: Emojis richtig lesen, Klick legt Befehl in die Eingabe (Dezember 2026)
 
 - Java schreibt Texte in NBT-Daten in "modified UTF-8": Emojis (z.B. das Schwert U+1F5E1) stehen dort als
