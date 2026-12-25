@@ -268,17 +268,43 @@ Gut zu wissen:
    im Dashboard-Chat (Auswahl "Name (Bedrock)"), per Discord (!mc) und per
    Auto-Chat. Normaler Chat geht auf jeder Bedrock-Version, /Befehle nur
    auf Servern ab Bedrock 1.26 (sonst kommt eine Fehlermeldung). Nicht möglich
-   sind: Chat-Quelle sein, Ingame-Steuerung (WASD usw.) und die Tab-Taste zur
-   Vervollständigung. Antworten auf Befehle siehst du nur, wenn sie im Chat des
+   sind: Chat-Quelle sein, Laufen (WASD, Springen) und die Tab-Taste zur
+   Vervollständigung. Schleichen und Klicks gehen (siehe "Bedrock-Accounts:
+   Fallen, Schleichen und Klicks" weiter unten). Antworten auf Befehle siehst du nur, wenn sie im Chat des
    Servers erscheinen. Inventar und Formulare vom Server zeigt das Dashboard
    auch bei Bedrock (siehe "Bedrock-Accounts im Inventar" weiter unten).
  - Rechts im Dashboard: Live-Chat (über den gewählten Account schreiben),
    "Bewegung" (Laufen, Springen, Schleichen, Klicks) und "Inventar".
    Wählst du in einem der drei einen Account, ist er in den anderen auch
    gewählt (im Chat nur, wenn der Account auf dem gerade gezeigten Chat-Server
-   ist). Das gilt auch für Bedrock-Accounts ("Name (Bedrock)"): Die Bewegung
-   zeigt dann nur die Position (Koordinaten und Dimension) - bewegen lassen
-   sich Bedrock-Accounts nicht, die Steuerknöpfe sind dann ausgeblendet.
+   ist). Das gilt auch für Bedrock-Accounts ("Name (Bedrock)"): Bei ihnen gibt
+   es Position, Schleichen, Links- und Rechtsklick, aber kein Laufen (W/A/S/D
+   und Springen sind dann ausgeblendet).
+ - Bedrock-Accounts: Fallen, Schleichen und Klicks
+   In Minecraft rechnet der Spieler selbst aus, dass er fällt. Bei Java-Accounts
+   ging das schon immer, Bedrock-Accounts blieben früher nach jedem Teleport
+   ein Stück in der Luft stehen, auch wenn jemand die Blöcke darunter abgebaut
+   hat. Jetzt verhalten sie sich wie Java-Accounts: Sie fallen auf den Boden
+   (oder in ein Loch - auch in Lava oder ins Void!), sinken im Wasser, werden
+   von Treffern zurückgestoßen und fahren in Booten und Loren mit. Sterben sie,
+   drücken sie nach einer Sekunde selbst auf "Wiederbeleben".
+   * Rechtsklick: steigt in das nächste Boot, die nächste Lore oder auf ein
+     Tier (bis 4 Blöcke). Ist nichts da, benutzt der Account das Item in der
+     Hand (gedrückt halten: essen, Bogen spannen, Schild heben).
+   * Linksklick: schlägt das nächste Lebewesen oder den nächsten Spieler (bis
+     4 Blöcke), sonst in die Luft.
+   * Schleichen: an/aus. Im Boot steigt der Account damit aus - danach wieder
+     ausschalten, denn beim Schleichen steigt man nicht ein.
+   Klappt etwas nicht, steht der Grund unter den Knöpfen. Wer was geklickt hat,
+   steht im Protokoll.
+   Setzt der Server einen Account immer wieder an dieselbe Stelle zurück (er
+   sieht dort etwas, das der Account nicht sieht, z.B. ein Boot unter den
+   Füßen), hört der Account nach 4 Versuchen auf und bleibt eine Minute stehen
+   (Log: "Der Server setzt den Account immer wieder zurück").
+   Das geht mit Bedrock ab 26.51 und Servern mit Geyser. Sieht eine neue
+   Bedrock-Version anders aus als erwartet, steht im Log "Fallen und Klicks sind
+   für Bedrock ... nicht möglich" und die Accounts bleiben stehen wie früher.
+   Ganz ausschalten: MC_BEDROCK_PHYSICS=0 in der .env.
  - Popups im Chat: Stellen, an denen im Spiel beim Draufzeigen ein Kästchen
    erscheint (z.B. Rang oder Clan am Namen, ein gezeigtes Item, ein Spieler),
    sind im Chat gepunktet unterstrichen. Mit der Maus draufzeigen bzw. am

@@ -12,8 +12,8 @@ Gebaut für **clashsmp.de**, läuft aber mit jedem Minecraft-Server (Adresse in 
 - **Verbindet von selbst neu** – einer nach dem anderen (Reihenfolge im Dashboard änderbar), mit Pausen bei Dauerfehlern, damit der
   Server die eigene IP nicht sperrt
 - **Dashboard**: Accounts starten/stoppen, Live-Chat in Minecraft-Farben, Befehle senden,
-  Bewegung (auch Boot fahren), Inventar (verschieben, droppen, craften; bei Bedrock zum
-  Ansehen), Menüs und Kisten anklicken (Java und Bedrock), Dialoge und Bedrock-Formulare vom
+  Bewegung (auch Boot fahren; bei Bedrock Schleichen und Klicks), Inventar (verschieben,
+  droppen, essen, craften; bei Bedrock ohne Craften), Menüs und Kisten anklicken (Java und Bedrock), Dialoge und Bedrock-Formulare vom
   Server, Auto-Chat nach dem Einloggen, Uptime pro Tag
 - **Mehrere Server (optional)**: ein Account kann zusätzlich auf weiteren Servern online sein –
   mit eigenem Status, Auto-Chat, Chat und Statistik pro Server, aber nur einem Microsoft-Login

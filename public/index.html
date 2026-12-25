@@ -1185,8 +1185,12 @@
   /* Bedrock-Accounts: Inventar nur ansehen (kein Crafting, kein Verschieben) */
   .inv-body.readonly .inv-craftgrid, .inv-body.readonly .inv-craft { display: none; }
   .inv-body.nocraft .inv-craftgrid, .inv-body.nocraft .inv-craft { display: none; }
-  .ctrl-bedrock .control-grid, .ctrl-bedrock .control-row { display: none; }
+  .ctrl-bedrock .control-grid { display: none; } /* Bedrock-Accounts: kein Laufen, nur Schleichen und Klicks */
+  .ctrl-bedrock .control-row, .ctrl-bedrock .vehicle-hint { margin-top: 10px; }
+  .ctrl-bedrock #ctrlBedrockNote { text-align: center; }
+  .control-row button.active { background: var(--accent-strong); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent); }
   .ctrl-note { font-size: 12px; color: var(--text-sub); margin: 8px 0 0; }
+  .ctrl-msg { text-align: center; margin: -6px 0 0; }
   .inv-body.readonly .slot[data-slot] { cursor: pointer; }
   .inv-ro-note { font-size: 12px; color: var(--text-sub); margin: 0 0 8px; }
   .inv-dialog .dlg-text.dlg-header { font-weight: 700; }
@@ -1563,9 +1567,9 @@
     <div class="cat-control-row">
       <div class="card" id="controlCard">
         <h2>Bewegung</h2>
-        <select id="controlAccountSelect" class="control-account-select" title="Welcher Account? (gilt auch für Chat und Inventar; Bedrock-Accounts nur mit Position)"></select>
+        <select id="controlAccountSelect" class="control-account-select" title="Welcher Account? (gilt auch für Chat und Inventar; Bedrock-Accounts ohne Laufen)"></select>
         <div class="pos-box" id="posBox" hidden></div>
-        <p class="ctrl-note" id="ctrlBedrockNote" hidden>Bedrock-Accounts lassen sich hier nicht bewegen – nur die Position steht hier.</p>
+        <p class="ctrl-note" id="ctrlBedrockNote" hidden>Bedrock-Accounts können hier schleichen und klicken, aber nicht laufen.</p>
         <div class="vehicle-hint" id="vehicleHint" hidden></div>
 
         <div class="control-grid">
@@ -1581,10 +1585,11 @@
         </div>
 
         <div class="control-row">
-          <button class="small" id="ctrlSneak">Schleichen</button>
-          <button class="small" id="ctrlLeftclick">Linksklick</button>
-          <button class="small" id="ctrlRightclick" title="Rechtsklick – gedrückt halten zum Essen, Trinken, Bogen spannen oder Schild heben">Rechtsklick</button>
+          <button class="small" id="ctrlSneak" title="Schleichen an/aus – im Boot, in der Lore oder auf einem Tier: aussteigen">Schleichen</button>
+          <button class="small" id="ctrlLeftclick" title="Linksklick – schlägt das nächste Tier, Monster oder den nächsten Spieler (bis 4 Blöcke)">Linksklick</button>
+          <button class="small" id="ctrlRightclick" title="Rechtsklick – steigt in das nächste Boot, die nächste Lore oder auf ein Tier (bis 4 Blöcke), sonst Item in der Hand benutzen: gedrückt halten zum Essen, Trinken, Bogen spannen oder Schild heben">Rechtsklick</button>
         </div>
+        <p class="ctrl-note ctrl-msg" id="ctrlMsg" role="status" hidden></p>
       </div>
 
       <div class="card cat-card">
@@ -3451,30 +3456,42 @@ socket.on('msa-code', showMsaBox);
 socket.on('msa-code-clear', (data) => removeMsaBox(data.username));
 
 // ---------- Ingame-Steuerung ----------
-// Bedrock-Accounts lassen sich nicht steuern (nur die Position wird angezeigt)
+// Bedrock-Accounts können schleichen und klicken, aber nicht laufen (W/A/S/D ist ausgeblendet)
 const isBedrockKey = (k) => typeof k === 'string' && k.startsWith('.');
-function getControlUsername() {
-  const k = controlAccountSelect.value;
-  return isBedrockKey(k) ? null : k;
-}
+const getControlUsername = () => controlAccountSelect.value;
 function updateControlForBedrock() {
   const bed = isBedrockKey(controlAccountSelect.value);
   document.getElementById('controlCard').classList.toggle('ctrl-bedrock', bed);
   document.getElementById('ctrlBedrockNote').hidden = !bed;
 }
 
-async function sendMove(direction, pressed) {
-  const username = getControlUsername();
-  if (!username) return;
+// Kurze Meldung unter den Knöpfen (z.B. warum etwas nicht ging)
+let ctrlMsgTimer = null;
+function controlMessage(text) {
+  const el = document.getElementById('ctrlMsg');
+  clearTimeout(ctrlMsgTimer);
+  el.textContent = text || '';
+  el.hidden = !text;
+  if (text) ctrlMsgTimer = setTimeout(() => { el.hidden = true; }, 6000);
+}
+async function controlPost(username, action, body) {
   try {
-    await fetch('/api/control/' + encodeURIComponent(username) + '/move', {
+    const res = await fetch('/api/control/' + encodeURIComponent(username) + '/' + action, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ direction, state: pressed }),
+      body: JSON.stringify(body || {}),
     });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { controlMessage(data.error || 'Das hat nicht geklappt'); return null; }
+    return data;
   } catch (e) {
-    // still, kein Blockieren der UI bei kurzen Netzwerkhakeln
+    return null; // still, kein Blockieren der UI bei kurzen Netzwerkhakeln
   }
+}
+function sendMove(direction, pressed) {
+  const username = getControlUsername();
+  if (!username) return null;
+  return controlPost(username, 'move', { direction, state: pressed });
 }
 
 function wireHoldButton(btnId, direction) {
@@ -3501,17 +3518,32 @@ wireHoldButton('ctrlLeft', 'left');
 wireHoldButton('ctrlRight', 'right');
 wireHoldButton('ctrlJump', 'jump');
 
+// Schleichen: ob es an ist, weiß der Server (kommt mit dem Inventar) - so stimmt der Knopf auch nach
+// einem Wechsel des Accounts oder einem Reconnect
 let sneakActive = false;
-document.getElementById('ctrlSneak').addEventListener('click', () => {
-  sneakActive = !sneakActive;
-  document.getElementById('ctrlSneak').classList.toggle('active', sneakActive);
-  sendMove('sneak', sneakActive);
+let sneakSending = false;
+function renderSneak(on) {
+  if (sneakSending) return;
+  sneakActive = !!on;
+  const btn = document.getElementById('ctrlSneak');
+  btn.classList.toggle('active', sneakActive);
+  btn.setAttribute('aria-pressed', String(sneakActive));
+  btn.textContent = sneakActive ? 'Schleichen: an' : 'Schleichen';
+}
+document.getElementById('ctrlSneak').addEventListener('click', async () => {
+  if (!getControlUsername() || sneakSending) return;
+  const want = !sneakActive;
+  renderSneak(want);
+  sneakSending = true;
+  const r = await sendMove('sneak', want);
+  sneakSending = false;
+  if (!r) renderSneak(!want);
+  setTimeout(() => loadInventory(true), 400); // ausgestiegen?
 });
 
-document.getElementById('ctrlLeftclick').addEventListener('click', async () => {
+document.getElementById('ctrlLeftclick').addEventListener('click', () => {
   const username = getControlUsername();
-  if (!username) return;
-  await fetch('/api/control/' + encodeURIComponent(username) + '/leftclick', { method: 'POST' });
+  if (username) controlPost(username, 'leftclick');
 });
 
 // Rechtsklick wie im Spiel: gedrueckt halten benutzt das Item in der Hand (Essen, Trinken, Bogen,
@@ -3525,11 +3557,9 @@ document.getElementById('ctrlLeftclick').addEventListener('click', async () => {
     if (!username || held) return;
     held = username;
     btn.classList.add('active');
-    fetch('/api/control/' + encodeURIComponent(username) + '/rightclick', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ hold: true }),
-    }).catch(() => {});
+    controlPost(username, 'rightclick', { hold: true }).then((r) => {
+      if (r && !r.mounted && r.used === false) controlMessage('Nichts zum Einsteigen in der Nähe (bis 4 Blöcke) und nichts in der Hand');
+    });
   };
   const release = (e) => {
     if (e) e.preventDefault();
@@ -3537,8 +3567,7 @@ document.getElementById('ctrlLeftclick').addEventListener('click', async () => {
     const username = held;
     held = null;
     btn.classList.remove('active');
-    fetch('/api/control/' + encodeURIComponent(username) + '/rightclick-release', { method: 'POST' })
-      .then(() => setTimeout(() => loadInventory(true), 300)).catch(() => {});
+    controlPost(username, 'rightclick-release').then(() => setTimeout(() => loadInventory(true), 300));
   };
   btn.addEventListener('mousedown', press);
   btn.addEventListener('touchstart', press, { passive: false });
@@ -3905,7 +3934,9 @@ function renderVehicleHint() {
     vehicleHint.textContent = '🛶 Im Boot: W/S fahren, A/D lenken – „Schleichen“ zum Aussteigen';
   } else if (invData.vehicle) {
     vehicleHint.hidden = false;
-    vehicleHint.textContent = `Sitzt auf: ${invData.vehicle} – lenken geht nur im Boot, „Schleichen“ zum Absteigen`;
+    vehicleHint.textContent = invData.bedrock
+      ? `🛶 Sitzt in/auf: ${invData.vehicle} – „Schleichen“ zum Aussteigen`
+      : `Sitzt auf: ${invData.vehicle} – lenken geht nur im Boot, „Schleichen“ zum Absteigen`;
   } else {
     vehicleHint.hidden = true;
   }
@@ -4533,12 +4564,14 @@ async function loadInventory(force = false) {
         invData = null;
         invRaw = '';
         vehicleHint.hidden = true;
+        renderSneak(false);
         renderPosition(null);
         delay = 4000;
       } else {
         const parsed = JSON.parse(text);
         renderPosition(parsed); // ändert sich beim Laufen ständig - das Inventar nur neu zeichnen, wenn es sich ändert
-        const { position, dimension, ...rest } = parsed;
+        renderSneak(parsed.sneaking);
+        const { position, dimension, sneaking, ...rest } = parsed;
         const restRaw = JSON.stringify(rest);
         if (restRaw !== invRaw) {
           invRaw = restRaw;
@@ -4580,6 +4613,9 @@ function accountChangedForInventory() {
   invLoadedKey = invAccountSelect.value;
   dlgShownSeq = null; // anderer Account: Dialog/Formular immer neu aufbauen (Nummern zählen pro Account)
   renderPosition(null); // bis die Daten des neuen Accounts da sind
+  renderSneak(false);
+  controlMessage('');
+  vehicleHint.hidden = true;
   invSelected = null;
   invRaw = '';
   invData = null;
@@ -4592,8 +4628,7 @@ function accountChangedForInventory() {
   loadInventory(true);
 }
 // Chat, Bewegung und Inventar zeigen denselben Account. Der Chat kann nur folgen, wenn der
-// Account auf dem gerade gezeigten Chat-Server ist. Bei Bedrock-Accounts zeigt die Bewegung nur
-// die Position.
+// Account auf dem gerade gezeigten Chat-Server ist.
 const chatFollows = (key) => {
   if (Array.from(chatAccountSelect.options).some((o) => o.value === key)) chatAccountSelect.value = key;
 };

@@ -1,5 +1,28 @@
 # Änderungen
 
+## Bedrock-Accounts fallen, schleichen und klicken (Dezember 2026)
+
+- Ursache fürs "in der Luft stehen": Fallen berechnet in Minecraft der Client. bedrock-protocol tut das nicht,
+  der Manager schickte nie `player_auth_input`. Geyser wertet Bewegung nur mit diesem Paket aus und wartet damit
+  auch auf die Bestätigung jedes Teleports – der Account stand für den Server für immer an der Teleport-Stelle.
+- Neu `bedrock-bewegung.js` (läuft im Thread des Accounts): liest Chunks, Blockänderungen, Entities, Teleports,
+  Rückstoß, Effekte und Flugmodus direkt aus den Paketbytes (vor dem Paketfilter), rechnet mit
+  prismarine-physics (wie mineflayer bei Java) und schickt `player_auth_input` – 20x pro Sekunde bei Bewegung,
+  1x pro Sekunde im Stehen. Ohne geladenen Chunk, im Flugmodus oder in der Pause wird keine Position gemeldet
+  (sonst Kick wegen "Fliegen").
+- Neu `bedrock-bloecke.js`: Blocknummern und Formen aus minecraft-data als kleine Tabellen, einmal gelesen und von
+  allen Threads geteilt. Eigene Blöcke des Servers (`start_game.block_properties`) verschieben die Nummern und
+  werden wie bei Geyser einsortiert (FNV-1-Hash des Namens).
+- Sicherungen: Der Aufbau aller benutzten Pakete wird mit den Protokolldaten der Version verglichen, bei
+  Abweichung bleibt alles wie früher (eine Zeile im Log). Nach 4x Zurücksetzen in 10 s Pause (1, 5, 15 min).
+- Bewegung im Dashboard für Bedrock: Schleichen, Linksklick, Rechtsklick (einsteigen, sonst Item benutzen, auch
+  gedrückt halten). Kein Laufen. Routen wie bei Java (`/api/control/:name/move|rightclick|rightclick-release|leftclick`),
+  gleiche Rechte, Einträge im Protokoll. Fehler stehen jetzt unter den Knöpfen.
+- "Schleichen" zeigt für beide Arten den echten Stand des gewählten Accounts (vorher blieb der Knopf beim Wechsel an).
+- Gestorbene Bedrock-Accounts drücken selbst auf "Wiederbeleben" (wie Java-Accounts).
+- Aus: `MC_BEDROCK_PHYSICS=0`.
+- Neues Szenario 66 mit einem kleinen Nachbau von Geyser (`test/lib/geyser-nachbau.js`).
+
 ## Accounts pausieren (Dezember 2026)
 
 - ✕ am Account fragt jetzt "Abbrechen / Pausieren / Entfernen". Pausieren nimmt den Account aus der Liste

@@ -2,6 +2,7 @@
 // (bedrock-worker.js). Verhaelt sich nach aussen wie ein bedrock-protocol-Client:
 //   Ereignisse: session, spawn, disconnect, kick, packet_violation_warning, error, close
 //   Methoden:   queue(name, params), write(name, params), disconnect(grund), close()
+//               befehl(was, args) -> Promise (Schleichen, Klicks: bedrock-bewegung.js), setzeBloecke(tabelle)
 //   Felder:     options.version, options.protocolVersion, username, profile
 // close() meldet 'close' sofort (wie bedrock-protocol) und beendet danach den Thread.
 'use strict'
@@ -29,6 +30,8 @@ class BedrockThreadClient extends EventEmitter {
     this.isThread = true
     this._closed = false
     this._exited = false
+    this._offen = new Map() // Befehle an den Thread, auf deren Antwort noch gewartet wird
+    this._befehlNr = 0
     this.worker = new Worker(path.join(__dirname, 'bedrock-worker.js'), { workerData: cfg })
     this.worker.on('message', (m) => this._onMessage(m))
     this.worker.on('error', (e) => {
@@ -81,6 +84,15 @@ class BedrockThreadClient extends EventEmitter {
       case 'sendError':
         if (this.cb.onSendError) this.cb.onSendError(m.name, reviveError(m.error))
         break
+      case 'antwort': {
+        const warte = this._offen.get(m.nr)
+        if (!warte) break
+        this._offen.delete(m.nr)
+        clearTimeout(warte.timer)
+        if (m.ok) warte.resolve(m.result)
+        else warte.reject(reviveError(m.error))
+        break
+      }
       case 'close':
         this._finish()
         break
@@ -119,6 +131,19 @@ class BedrockThreadClient extends EventEmitter {
     } catch (_) { return null }
   }
 
+  // Befehl an bedrock-bewegung.js im Thread, liefert dessen Antwort
+  befehl (was, args) {
+    return new Promise((resolve, reject) => {
+      const nr = ++this._befehlNr
+      this._send({ type: 'befehl', nr, was, args })
+      const timer = setTimeout(() => { this._offen.delete(nr); reject(new Error('Der Account antwortet gerade nicht')) }, 5000)
+      if (timer.unref) timer.unref()
+      this._offen.set(nr, { resolve, reject, timer })
+    })
+  }
+
+  setzeBloecke (tabelle) { if (!this._closed && tabelle) this.worker.postMessage({ type: 'bloecke', tabelle }) }
+
   queue (name, params) { this._send({ type: 'queue', name, params }) }
   write (name, params) { this._send({ type: 'write', name, params }) }
   disconnect (reason) { if (!this._closed) this.worker.postMessage({ type: 'disconnect', reason }) }
@@ -132,6 +157,8 @@ class BedrockThreadClient extends EventEmitter {
   _finish () {
     if (this._closed) return
     this._closed = true
+    for (const w of this._offen.values()) { clearTimeout(w.timer); w.reject(new Error('Verbindung ist geschlossen')) }
+    this._offen.clear()
     try {
       this.emit('close')
     } finally {
