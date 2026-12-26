@@ -1,5 +1,18 @@
 # Änderungen
 
+## Discord: Accounts per Auswahlfeld starten und stoppen (Dezember 2026)
+
+- Unter der Account-Übersicht (und der Antwort auf `!list`, wenn die Übersicht aus ist) steht ein Auswahlfeld mit
+  allen Accounts und ihren weiteren Servern. Auswählen stoppt, wer an ist (`isConnActive`: online oder verbindet
+  von selbst weiter), und startet, wer aus ist. Bis 125 Verbindungen (5 Felder mit je 25 Einträgen).
+- Die Aktion steht im Wert des Eintrags (`stop:Name`): Hat sich der Status inzwischen geändert, kommt ein Hinweis
+  statt des Gegenteils. Nach jeder Auswahl wird die Übersicht sofort bearbeitet (`refresh` in `discord-status.js`)
+  und bekommt eine neue Kennung, damit derselbe Eintrag noch einmal gewählt werden kann.
+- Rechte wie bei `!start`/`!stop`: erlaubte Rollen alles, verknüpfte Mitglieder nur ihre eigenen Accounts.
+  Einträge im Protokoll: "Gestartet (Auswahl)", "Gestoppt (Auswahl)", abgelehnte Klicks.
+- Beim Beenden des Managers verschwindet das Feld aus der Nachricht.
+- Neues Szenario 67.
+
 ## Bedrock-Accounts fallen, schleichen und klicken (Dezember 2026)
 
 - Ursache fürs "in der Luft stehen": Fallen berechnet in Minecraft der Client. bedrock-protocol tut das nicht,

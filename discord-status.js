@@ -25,7 +25,7 @@ function createStatusMessage(opts) {
     client,                 // discord.js-Client
     channelId,              // Kanal der Übersicht
     file,                   // Datei für die Nachrichten-ID (oder null)
-    build,                  // () => { embeds: [...] } - aktueller Inhalt, ohne Uhrzeit
+    build,                  // () => { embeds: [...], components: [...] } - aktueller Inhalt, ohne Uhrzeit
     every = 5,              // erst nach so vielen anderen Nachrichten wieder nach unten
     quietMs = 10 * 1000,    // so lange muss der Kanal ruhig sein, bevor sie neu kommt
     maxWaitMs = 60 * 1000,  // spätestens dann kommt sie trotzdem
@@ -106,6 +106,7 @@ function createStatusMessage(opts) {
       payload: {
         allowedMentions: { parse: [] },
         embeds: (content.embeds || []).map((e) => ({ ...e, timestamp: when })),
+        components: content.components || [],
       },
     };
   }
@@ -230,6 +231,20 @@ function createStatusMessage(opts) {
     st.editTimer.unref?.();
   }
 
+  // Sofort bearbeiten (jemand hat im Auswahlfeld etwas angetippt und will sehen, dass es wirkt).
+  // Mehrere schnell hintereinander fallen zusammen, solange die erste noch unterwegs ist.
+  let refreshWaiting = false;
+  function refresh() {
+    if (!st.started || st.stopped || refreshWaiting) return;
+    refreshWaiting = true;
+    clearTimeout(st.editTimer);
+    st.editTimer = null;
+    run(() => {
+      refreshWaiting = false;
+      return edit();
+    });
+  }
+
   function scheduleRepost() {
     if (!st.pendingSince) st.pendingSince = Date.now();
     clearTimeout(st.repostTimer);
@@ -282,6 +297,8 @@ function createStatusMessage(opts) {
       log(`Discord-Status: Übersicht steht immer unten in Kanal ${channelId}`);
     },
     changed,
+    refresh,
+    isCurrent: (messageId) => !!messageId && messageId === st.id,
     activity,
     deleted,
     // !list: sofort nach unten holen
@@ -302,7 +319,8 @@ function createStatusMessage(opts) {
       const id = st.id;
       const work = chain.then(async () => {
         const ch = await getChannel();
-        await ch.messages.edit(id, { allowedMentions: { parse: [] }, embeds: [{ ...offEmbed, timestamp: new Date().toISOString() }] });
+        // ohne Auswahlfeld: solange der Manager aus ist, würde darauf niemand antworten
+        await ch.messages.edit(id, { allowedMentions: { parse: [] }, embeds: [{ ...offEmbed, timestamp: new Date().toISOString() }], components: [] });
       }).catch(() => {});
       await Promise.race([work, new Promise((r) => setTimeout(r, timeoutMs))]);
     },

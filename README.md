@@ -23,7 +23,7 @@ Gebaut für **clashsmp.de**, läuft aber mit jedem Minecraft-Server (Adresse in 
 - **Discord-Bot**: `!start`, `!stop`, `!add`, `!mc Account Nachricht` (weitere Server:
   `Account@server`), Login-Codes als Link, Meldungen bei Kick/„anderswo eingeloggt“,
   Tageszusammenfassung; eine Account-Übersicht, die immer unten im Bot-Kanal steht und sich
-  selbst aktualisiert (`!list` holt sie sofort nach unten)
+  selbst aktualisiert (`!list` holt sie sofort nach unten), mit Auswahlfeld zum Starten/Stoppen
 - **Protokoll** (nur Owner): wer hat wann was gemacht – Webseite mit IP und Gerät, Discord mit
   Name und ID; aktive Anmeldungen ansehen und abmelden
 
