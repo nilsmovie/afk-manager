@@ -13,6 +13,7 @@ module.exports = {
     let b = t.discord.befehl('!list')
     await t.warte(500)
     t.chk('!list', b.antworten.length === 1 && /2\/2 online/.test(b.antworten[0]) && /alpha/.test(b.antworten[0]), b.antworten)
+    t.chk('!list: mit Auswahlfeld zum Starten/Stoppen', /stop:alpha/.test(b.antworten[0]) && /acc_toggle:/.test(b.antworten[0]), b.antworten)
 
     b = t.discord.befehl('!mc alpha  /spawn')
     await t.warte(500)

@@ -563,6 +563,7 @@ Benutzers bedienen - auch ohne eine Rolle aus DISCORD_ALLOWED_ROLE_IDS:
    !mc Name Text               über einen eigenen Account schreiben
    !list                       Status-Übersicht nach unten holen
    Start-Knopf                 bei "anderswo eingeloggt" (nur eigene Accounts)
+   Auswahlfeld                 unter der Status-Übersicht (nur eigene Accounts)
 Alles andere (!add, !primary und alles aus Erweiterungen) bleibt bei
 den Rollen aus DISCORD_ALLOWED_ROLE_IDS. Sind mehrere Benutzer mit derselben
 Person/Rolle verknüpft, darf sie alle deren Accounts bedienen. Im Protokoll
@@ -665,6 +666,15 @@ b) Bot (für Befehle und Buttons):
    "Account-Übersicht (x/y online)" mit allen Accounts (weitere Server
    eingerückt, die Chat-Quelle markiert, unten die Uhrzeit der letzten
    Änderung).
+   - Darunter steht ein Auswahlfeld "Account starten / stoppen" mit allen
+     Accounts (auch auf weiteren Servern). Auswählen stoppt einen Account, der
+     an ist, und startet einen, der aus ist - was passiert, steht beim Eintrag.
+     "An" ist auch ein Account, der gerade noch verbindet oder in der
+     Warteschlange steht. Die Übersicht zeigt das Ergebnis sofort, im Kanal
+     kommt keine extra Nachricht. Rechte wie bei !start / !stop; wer nicht
+     darf, bekommt einen Hinweis, den nur er sieht. War jemand schneller (der
+     Account ist z.B. schon gestoppt), passiert nichts. Ab 26 Accounts gibt es
+     ein zweites Feld (Discord erlaubt 25 Einträge pro Feld).
    - Geht ein Account online, offline oder verbindet neu, wird diese
      Nachricht einfach bearbeitet (höchstens alle 5 Sekunden, viele
      Änderungen auf einmal werden zusammengefasst).

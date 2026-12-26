@@ -689,6 +689,26 @@ const t = {
       })
       return antworten
     },
+    // Auswahlfeld einer Nachricht benutzen. gescheitert: Fehlercode, mit dem Discord die Antwort ablehnt
+    auswahl (message, wert, { rollen = true, autor = 'tester', id, feld = 0, gescheitert } = {}) {
+      const r = { bestaetigt: false, antworten: [], bearbeitet: [] }
+      fakeDiscord.emit('interactionCreate', {
+        isButton: () => false,
+        isStringSelectMenu: () => true,
+        isModalSubmit: () => false,
+        customId: message.components[feld].components[0].custom_id,
+        values: [wert],
+        user: { id: id || 'u-' + autor, username: autor },
+        member: { roles: { cache: { some: (fn) => (Array.isArray(rollen) ? rollen.some((x) => fn({ id: x })) : rollen) } } },
+        channel: { id: message.channelId, name: message.channelId },
+        message: { id: message.id, content: message.content || '' },
+        deferUpdate: async () => { if (gescheitert) throw Object.assign(new Error('Interaktion'), { code: gescheitert }); r.bestaetigt = true },
+        reply: async (p) => { r.antworten.push(p) },
+        followUp: async (p) => { r.antworten.push(p) },
+        editReply: async (p) => { r.bearbeitet.push(flachPayload(p)) },
+      })
+      return r
+    },
     // Discord nicht erreichbar: 'netz' (Internet weg), 'stoerung' (Discord 503), false (wieder da)
     offline: (art = 'netz') => { global.__discordOffline = art || null },
     kaputt: (kanal, an = true) => { global.__kaputteKanaele = global.__kaputteKanaele || new Set(); if (an) global.__kaputteKanaele.add(kanal); else global.__kaputteKanaele.delete(kanal) },

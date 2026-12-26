@@ -49,6 +49,7 @@ const {
   ButtonBuilder,
   ButtonStyle,
   MessageFlags,
+  StringSelectMenuBuilder,
 } = require('discord.js');
 const minecraftFolderPath = require('minecraft-folder-path');
 
@@ -384,7 +385,7 @@ function loadUsers() {
 
 // ---------- Discord-Verknuepfung (nur Rolle "user") ----------
 // Wer im Discord diese Nutzer-ID oder eine dieser Rollen hat, darf die Accounts dieses
-// Dashboard-Nutzers im Bot-Kanal bedienen (!start, !stop, !mc, !list, Start-Knopf) - nicht mehr.
+// Dashboard-Nutzers im Bot-Kanal bedienen (!start, !stop, !mc, !list, Start-Knopf, Auswahlfeld) - nicht mehr.
 const DISCORD_ID_RE = /^\d{17,20}$/;
 const MAX_DISCORD_IDS = 10;
 // Liste aus Array oder "1, 2 3" -> { ok: [...] } oder { error }
@@ -2816,9 +2817,10 @@ function sendDiscordEmbed(embed) {
 }
 
 // Account-Übersicht (Status-Nachricht im Discord bzw. Antwort auf !list)
+const statusEmoji = (st) => (st === 'online' ? '🟢' : st === 'gestoppt' ? '⚪' : '🟡');
 function accountOverviewEmbed({ live = false } = {}) {
   const statusOf = (k) => (bots[k] ? bots[k].status : 'gestoppt');
-  const emojiOf = (st) => (st === 'online' ? '🟢' : st === 'gestoppt' ? '⚪' : '🟡');
+  const emojiOf = statusEmoji;
   const lines = [];
   accounts.forEach((acc) => {
     const status = statusOf(acc.username);
@@ -2842,6 +2844,51 @@ function accountOverviewEmbed({ live = false } = {}) {
   if (live) embed.footer = { text: 'Aktualisiert sich von selbst' };
   return embed;
 }
+
+// Ist die Verbindung "an" (online oder versucht es von selbst weiter)? Sonst hilft nur Start.
+function isConnActive(key) {
+  const st = bots[key];
+  if (!st) return false;
+  if (st.bot) return true;
+  if (/^(gestoppt$|Login nötig – Start drücken|Microsoft lehnt Login ab)/.test(st.status || '')) return false;
+  return st.status !== connectionTargetProblem(key); // z.B. "Server hat keinen Bedrock-Port"
+}
+
+// Auswahlfeld unter der Übersicht: Auswählen stoppt einen Account, der an ist, und startet einen,
+// der aus ist. Discord erlaubt 25 Einträge pro Feld und 5 Felder pro Nachricht.
+// Im Wert steht, was passiert ("stop:alpha") - so gilt immer das, was dastand, auch wenn sich der
+// Status im selben Moment geändert hat. accountSelectRound ändert nach jeder Auswahl die Kennung:
+// sonst bliebe der Eintrag bei Discord ausgewählt und ließe sich nicht noch einmal antippen.
+const ACCOUNT_SELECT_PREFIX = 'acc_toggle:';
+const SELECT_OPTIONS_MAX = 25;
+const SELECT_ROWS_MAX = 5;
+let accountSelectRound = 0;
+function accountSelectRows() {
+  const keys = allConnKeys().slice(0, SELECT_OPTIONS_MAX * SELECT_ROWS_MAX);
+  const rows = [];
+  for (let from = 0; from < keys.length; from += SELECT_OPTIONS_MAX) {
+    const part = keys.slice(from, from + SELECT_OPTIONS_MAX);
+    const range = keys.length > SELECT_OPTIONS_MAX ? ` (${from + 1}–${from + part.length})` : '';
+    rows.push(new ActionRowBuilder().addComponents(
+      new StringSelectMenuBuilder()
+        .setCustomId(`${ACCOUNT_SELECT_PREFIX}${rows.length}:${accountSelectRound}`)
+        .setPlaceholder(`Account starten / stoppen …${range}`)
+        .addOptions(part.map((k) => {
+          const status = bots[k] ? bots[k].status : 'gestoppt';
+          const active = isConnActive(k);
+          return {
+            label: connLabel(k).slice(0, 100),
+            value: `${active ? 'stop' : 'start'}:${k}`,
+            description: `${active ? 'Stoppen' : 'Starten'} – gerade: ${status}`.slice(0, 100),
+            emoji: { name: statusEmoji(status) },
+          };
+        }))
+    ));
+  }
+  return rows;
+}
+// Nachricht mit Übersicht und Auswahlfeld
+const accountOverviewMessage = (opts) => ({ embeds: [accountOverviewEmbed(opts)], components: accountSelectRows() });
 
 // Status-Nachricht beim Beenden: niemand soll einem veralteten "online" glauben
 const STATUS_OFF_EMBED = {
@@ -6845,7 +6892,7 @@ if (DISCORD_BOT_TOKEN && DISCORD_CHANNEL_ID) {
         client: discordClient,
         channelId: DISCORD_STATUS_CHANNEL_ID || DISCORD_CHANNEL_ID,
         file: DISCORD_STATUS_FILE,
-        build: () => ({ embeds: [accountOverviewEmbed({ live: true })] }),
+        build: () => accountOverviewMessage({ live: true }),
         every: DISCORD_STATUS_EVERY,
         isTemporary: discordTemporaryError,
         isIdle: () => instanceIdle,
@@ -6875,9 +6922,9 @@ if (DISCORD_BOT_TOKEN && DISCORD_CHANNEL_ID) {
     }
   }
 
-  async function denyWithoutRole(interaction) {
+  async function denyWithoutRole(interaction, detail = interaction.customId) {
     if (hasAllowedRole(interaction.member)) return false;
-    auditDiscord(interaction.user, interaction.channel, 'Klick abgelehnt (keine Berechtigung)', null, interaction.customId);
+    auditDiscord(interaction.user, interaction.channel, 'Klick abgelehnt (keine Berechtigung)', null, detail);
     await interaction.reply({ content: '❌ Du hast keine Berechtigung dafür.', flags: EPHEMERAL })
       .catch((e) => logInteractionProblem('Rechte-Hinweis', e));
     return true;
@@ -6910,6 +6957,45 @@ if (DISCORD_BOT_TOKEN && DISCORD_CHANNEL_ID) {
           auditDiscord(interaction.user, interaction.channel, 'Gestartet (Knopf)', username, linkNote(link));
           requestBotStart(username, { manual: true, source: `über den Knopf (${interaction.user.username})` });
         }
+        return;
+      }
+
+      // ---------- Auswahlfeld unter der Account-Übersicht: starten oder stoppen ----------
+      if (interaction.isStringSelectMenu() && interaction.customId.startsWith(ACCOUNT_SELECT_PREFIX)) {
+        where = 'Auswahlfeld';
+        const [, action, key] = /^(start|stop):(.+)$/.exec((interaction.values || [])[0] || '') || [];
+        if (!action) return;
+        where = `Auswahlfeld ${key}`;
+        const onlyFor = (content) => ({ content, flags: EPHEMERAL, allowedMentions: { parse: [] } }); // sieht nur, wer geklickt hat
+        const link = hasAllowedRole(interaction.member) ? null : discordLinkFor(interaction.user, interaction.member);
+        if (!link && await denyWithoutRole(interaction, `${action} ${key}`)) return;
+        if (link && !link.names.has(connUser(key))) {
+          auditDiscord(interaction.user, interaction.channel, 'Klick abgelehnt (nicht der eigene Account)', key, linkNote(link));
+          await interaction.reply(onlyFor(`❌ Den Account „${connUser(key)}“ darfst du nicht bedienen.\n${accountsHint(link)}`))
+            .catch((e) => logInteractionProblem(where, e));
+          return;
+        }
+        // Wie beim Start-Knopf: erst Discord antworten (nur 3 Sekunden Zeit), dann handeln
+        let otherInstance = false;
+        await interaction.deferUpdate().catch((e) => {
+          logInteractionProblem(where, e);
+          if (e && e.code === 40060) otherInstance = true;
+        });
+        if (otherInstance) return;
+        const tell = (content) => interaction.followUp(onlyFor(content)).catch((e) => logInteractionProblem(where, e));
+        if (!connectionExists(key)) {
+          tell(`❌ ${connUser(key)} gibt es im Manager nicht mehr.`);
+        } else if (isConnActive(key) === (action === 'start')) {
+          // jemand war schneller - nicht aus Versehen das Gegenteil tun
+          tell(`ℹ️ **${connLabel(key)}** ist schon ${action === 'start' ? 'gestartet' : 'gestoppt'} (gerade: ${bots[key] ? bots[key].status : 'gestoppt'}).`);
+        } else {
+          auditDiscord(interaction.user, interaction.channel, action === 'start' ? 'Gestartet (Auswahl)' : 'Gestoppt (Auswahl)', key, linkNote(link));
+          if (action === 'start') requestBotStart(key, { manual: true, source: `über das Auswahlfeld (${interaction.user.username})` });
+          else stopByUser(key);
+        }
+        accountSelectRound++;
+        if (discordStatus && discordStatus.isCurrent(interaction.message && interaction.message.id)) discordStatus.refresh();
+        else await interaction.editReply(accountOverviewMessage()).catch((e) => logInteractionProblem(where, e)); // Antwort auf !list
         return;
       }
     } catch (e) {
@@ -7098,7 +7184,7 @@ if (DISCORD_BOT_TOKEN && DISCORD_CHANNEL_ID) {
         discordStatus.bump();
         return;
       }
-      message.reply({ embeds: [accountOverviewEmbed()] }).catch(() => {});
+      message.reply(accountOverviewMessage()).catch(() => {});
       return;
     }
 

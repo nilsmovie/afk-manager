@@ -218,6 +218,7 @@ module.exports = {
         process.exit = echtExit
       }
       t.chk('SIGTERM: Übersicht zeigt "AFK-Manager ist aus"', aktuell() && aktuell().id === id && /AFK-Manager ist aus/.test(titel()), titel())
+      t.chk('SIGTERM: kein Auswahlfeld mehr (niemand würde antworten)', (aktuell().components || []).length === 0, aktuell().components)
       // danach passiert nichts mehr (der Prozess wäre weg)
       t.discord.befehl('nach dem Beenden')
       await t.warte(30000)
