@@ -57,7 +57,19 @@ const app = express();
 // Fuer eigene Erweiterungen (siehe "Schnittstelle fuer eigene Erweiterungen" weiter unten):
 // wer jede Chat-Zeile des primaeren Accounts mitlesen will, und Zusatz-Skripte fuer die
 // Verwaltungsseite (bekommt nur der Owner)
-const chatListeners = [];
+const chatListeners = []; // { fn, allServers }
+function notifyChatListeners(account, text, ts, server) {
+  const failed = (e) => console.error('Erweiterung (Chat) Fehler:', e && e.message);
+  for (const l of chatListeners) {
+    if (server !== DEFAULT_SERVER_ID && !l.allServers) continue;
+    try {
+      const r = l.fn({ account, text, ts, server });
+      if (r && typeof r.catch === 'function') r.catch(failed);
+    } catch (e) {
+      failed(e);
+    }
+  }
+}
 const extAdminScripts = [];
 const server = http.createServer(app);
 const io = new Server(server);
@@ -3873,7 +3885,7 @@ function logChat(username, text, segs) {
   const serverId = connServerId(username);
   if (serverId !== DEFAULT_SERVER_ID) {
     // Weiterer Server: ins Dashboard und - falls in der Verwaltung ein Kanal eingetragen ist -
-    // nach Discord (Erweiterungen bekommen weiterhin nur den Chat vom Standardserver)
+    // nach Discord (Erweiterungen bekommen ihn nur mit onChat(fn, { alleServer: true }))
     if (username === chatSourceOf(serverId)) {
       const entry = { username, text, ts: Date.now(), server: serverId };
       if (segs) entry.segs = segs;
@@ -3881,6 +3893,7 @@ function logChat(username, text, segs) {
       pruneChatHistory();
       io.emit('chat', entry);
       queueDiscordChatLine(text, entry.ts, serverId);
+      notifyChatListeners(connUser(username), text, entry.ts, serverId);
     }
     return;
   }
@@ -3892,13 +3905,7 @@ function logChat(username, text, segs) {
     pruneChatHistory();
     io.emit('chat', entry);
     queueDiscordChatLine(text, entry.ts, DEFAULT_SERVER_ID);
-    for (const fn of chatListeners) {
-      try {
-        fn({ account: username, text, ts: entry.ts, server: DEFAULT_SERVER_ID });
-      } catch (e) {
-        console.error('Erweiterung (Chat) Fehler:', e.message);
-      }
-    }
+    notifyChatListeners(username, text, entry.ts, DEFAULT_SERVER_ID);
   }
 }
 
@@ -6828,6 +6835,22 @@ function isAccountOnline(username) {
   return !!(s && s.bot && s.status === 'online');
 }
 
+// Accounts aus einer Erweiterung starten/stoppen. Liefert { ok: true } oder { ok: false, error }
+function extStartStop(ext, action, name, server) {
+  const key = connKey(String(name || ''), server);
+  if (!connectionExists(key)) return { ok: false, error: `Unbekannter Account "${key}"` };
+  if (isConnActive(key) === (action === 'start')) return { ok: true }; // ist schon so
+  audit.write({ src: 'system', who: `Erweiterung ${ext}`, action: action === 'start' ? 'Gestartet' : 'Gestoppt', target: key });
+  if (action === 'start') requestBotStart(key, { manual: true, source: `durch die Erweiterung ${ext}` });
+  else stopByUser(key);
+  return { ok: true };
+}
+
+// ACHTUNG: Diese Schnittstelle ist in ERWEITERUNGEN.md beschrieben, andere bauen darauf auf.
+// Nichts entfernen, umbenennen oder anders bedeuten lassen. Neues dazu: EXT_API_VERSION erhoehen,
+// ERWEITERUNGEN.md und Szenario 11 ergaenzen.
+const EXT_API_VERSION = 2;
+
 // Was jede Erweiterung bekommt. Die Discord-Teile setzt der Discord-Block unten dazu
 // (ohne eingerichteten Bot bleibt discordClient null).
 const extApi = {
@@ -6835,7 +6858,9 @@ const extApi = {
   requireOwner,
   requireAdmin,
   auditWeb,
-  onChat: (fn) => { if (typeof fn === 'function') chatListeners.push(fn); },
+  apiVersion: EXT_API_VERSION,
+  // opts.alleServer: auch den Chat der weiteren Server (sonst nur Standardserver)
+  onChat: (fn, opts) => { if (typeof fn === 'function') chatListeners.push({ fn, allServers: !!(opts && opts.alleServer) }); },
   addAdminScript: (code) => { extAdminScripts.push(String(code)); },
   // Optionaler dritter/zweiter Parameter: Kuerzel eines weiteren Servers (ohne = Standardserver)
   sendChatMessage: (name, text, server) => sendChatMessage(server ? connKey(name, server) : name, text),
@@ -6853,14 +6878,26 @@ function loadExtensions(api) {
   const dir = path.join(__dirname, 'erweiterungen');
   let files = [];
   try {
-    files = fs.readdirSync(dir).filter((f) => f.endsWith('.js')).sort();
+    // "_name.js" = ausgeschaltet
+    files = fs.readdirSync(dir).filter((f) => f.endsWith('.js') && !f.startsWith('_')).sort();
   } catch (_) {
     return; // kein Ordner -> keine Erweiterungen
   }
   for (const f of files) {
     try {
       const setup = require(path.join(dir, f));
-      if (typeof setup === 'function') setup(api);
+      if (typeof setup !== 'function') throw new Error('Die Datei exportiert keine Funktion (module.exports = (api) => { ... })');
+      if (Number(setup.apiVersion) > EXT_API_VERSION) {
+        throw new Error(`braucht Version ${setup.apiVersion} der Schnittstelle, dieser Manager hat ${EXT_API_VERSION} - bitte den AFK-Manager aktualisieren`);
+      }
+      const name = f.slice(0, -3);
+      const result = setup({
+        ...api,
+        name,
+        startAccount: (account, server) => extStartStop(name, 'start', account, server),
+        stopAccount: (account, server) => extStartStop(name, 'stop', account, server),
+      });
+      if (result && typeof result.catch === 'function') result.catch((e) => console.error(`Erweiterung ${f} Fehler:`, e && e.message));
       console.log(`Erweiterung geladen: ${f}`);
     } catch (e) {
       console.error(`Erweiterung ${f} konnte nicht geladen werden:`, e.message);

@@ -1,5 +1,16 @@
 # Änderungen
 
+## Erweiterungen: Anleitung, Beispiele und mehr Funktionen (Dezember 2026)
+
+- Neu `ERWEITERUNGEN.md` (alle Funktionen, Regeln für problemlose Updates) und fertige Beispiele in
+  `beispiele/erweiterungen/`.
+- Schnittstelle Version 2: `startAccount`, `stopAccount`, `onChat(fn, { alleServer: true })`, `apiVersion`, `name`.
+  Bestehende Erweiterungen laufen unverändert weiter.
+- Braucht eine Erweiterung eine neuere Schnittstelle (`module.exports.apiVersion`), steht das im Log. Dateien mit
+  `_` am Anfang werden nicht geladen. Fehler in async-Funktionen werden abgefangen. Exportiert eine Datei keine
+  Funktion, steht das jetzt als Fehler im Log (vorher "geladen", obwohl nichts passierte).
+- Szenario 11 prüft die ganze Schnittstelle und die Beispiele.
+
 ## Discord: Accounts per Auswahlfeld starten und stoppen (Dezember 2026)
 
 - Unter der Account-Übersicht (und der Antwort auf `!list`, wenn die Übersicht aus ist) steht ein Auswahlfeld mit

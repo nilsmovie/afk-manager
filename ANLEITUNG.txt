@@ -774,7 +774,9 @@ Macht ein Update Probleme, zurück auf die vorige Version:
 Was sich in einer Version geändert hat, steht in CHANGELOG.md.
 
 Deine .env, accounts.json und users.json bleiben dabei unverändert. Ändere die
-Programmdateien nicht selbst, sonst bricht "git pull" ab.
+Programmdateien nicht selbst, sonst bricht "git pull" ab. Eigene Funktionen
+kannst du als Erweiterung im Ordner "erweiterungen" ergänzen - wie das geht,
+steht in ERWEITERUNGEN.md.
 
 Sichern: Kopiere ab und zu accounts.json, users.json, deine .env und den
 nmp-cache-Ordner an einen sicheren, privaten Ort (nicht in die Cloud-Freigabe!).

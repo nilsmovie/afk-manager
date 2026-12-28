@@ -34,7 +34,7 @@ nmp-cache/
 cache/
 
 # Eigene Erweiterungen, die nur auf diesem Rechner laufen
-erweiterungen/
+/erweiterungen/
 
 # ------------------------------------------------------------------
 # Was nicht ins Repository gehoert, weil es von selbst entsteht

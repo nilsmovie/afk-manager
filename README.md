@@ -121,7 +121,8 @@ Gib diese Dateien nie weiter – darin stehen Passwort-Hashes, Discord-Token und
 Accounts.
 
 Eigene Ergänzungen, die nur bei dir laufen sollen, kannst du als `.js`-Datei in den Ordner
-`erweiterungen/` legen – er wird beim Start geladen und bleibt ebenfalls lokal.
+`erweiterungen/` legen – er wird beim Start geladen, bleibt ebenfalls lokal und übersteht Updates.
+Anleitung mit allen Funktionen und fertigen Beispielen: [ERWEITERUNGEN.md](ERWEITERUNGEN.md).
 
 ## Auf clashsmp.de zugeschnitten
 
