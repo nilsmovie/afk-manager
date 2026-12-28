@@ -24,7 +24,7 @@ module.exports = {
     const nurSelbst = (a) => a.length === 1 && a[0].flags === 64
 
     await t.alleEinloggenBis(async () => (await t.status('alpha')) === 'online' && (await t.status('bravo')) === 'online' && (await t.status('.bed')) === 'online' && (await lobby()) === 'online', 300000)
-    t.chk('Übersicht hat Auswahlfelder', await t.warteBis(() => felder().length === 2 && eintrag('bravo') && eintrag('bravo').description === 'Stoppen – gerade: online' && eintrag('alpha@lobby').value.startsWith('stop'), 60000), felder())
+    t.chk('Übersicht hat Auswahlfelder', await t.warteBis(() => felder().length === 2 && eintrag('bravo') && ['alpha', 'alpha@lobby', 'bravo', '.bed'].every((k) => eintrag(k).description === 'Stoppen – gerade: online'), 60000), felder())
 
     // ---------- Aufbau ----------
     t.chk('Alle Accounts in der Reihenfolge der Liste, weitere Server direkt darunter', eintraege().slice(0, 6).map((o) => `${o.emoji.name} ${o.label} ${o.value}`).join('|') ===
